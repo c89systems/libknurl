@@ -221,7 +221,7 @@ static knurl_status verify(knurl_job *task, struct knurl_auth_job *job,
     char digest[65];
     if (job->admission) {
         const knurl_auth_config *config = &job->auth->impl->config;
-        if (job->auth->impl->config.method == KNURL_AUTH_SESSION)
+        if (config->method == KNURL_AUTH_SESSION)
             return session(job, KNURL_AUTH_SESSION_FIND, NULL, NULL, error);
         memset(&x, 0, sizeof(x));
         x.secret = job->credential;
@@ -235,7 +235,7 @@ static knurl_status verify(knurl_job *task, struct knurl_auth_job *job,
         snprintf(x.identity.users_id, sizeof(x.identity.users_id), "%s",
                  users_id(config));
         if (status == KNURL_OK && config->machine_check != NULL) {
-            x.identity.method = KNURL_AUTH_MACHINE;
+            x.identity.method = config->method;
             status = config->machine_check(
                 &x.identity, config->machine_check_userdata, error);
             if (status != KNURL_OK && status != KNURL_EOF)
@@ -244,7 +244,7 @@ static knurl_status verify(knurl_job *task, struct knurl_auth_job *job,
         }
         if (status == KNURL_OK) {
             job->identity = x.identity;
-            job->identity.method = KNURL_AUTH_MACHINE;
+            job->identity.method = config->method;
         }
         return status;
     }
@@ -372,7 +372,8 @@ static void finish(struct knurl_auth_job *job, knurl_status status)
     else
         code = 503;
     if (job->admission && code == 401)
-        challenge = job->auth->impl->issuer != NULL
+        challenge = (job->auth->impl->issuer != NULL ||
+                     job->auth->impl->config.method == KNURL_AUTH_BEARER)
                         ? "Bearer realm=\"knurl\", error=\"invalid_token\""
                         : knurl_auth_challenge(job->auth);
     if (!job->admission && code == 204 &&

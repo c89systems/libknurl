@@ -11,7 +11,7 @@ available on standard output through `knurl -a docs`.
 | --- | --- |
 | `knurl FILE [ARG ...]` | Execute a Lua text file of any name. Paths are relative to the working directory unless absolute. |
 | `knurl -a run FILE [ARG ...]` | Execute the file explicitly. `--action run` and `--action=run` are equivalent. |
-| `knurl -a auth COMMAND ...` | Initialize or administer native authentication state. See the authentication section below. |
+| `knurl -a auth [OPTION ...]` | Initialize or administer native authentication state using flags. See the authentication section below. |
 | `knurl -a docs` | Print this Markdown file to standard output. |
 | `knurl -a source` | Print the Lua facade files, each preceded by `-- ===== path =====`. Save sections as individual files. The dump contains Knurl-owned Lua, the bundled pslog and LoneJSON facades, and no C implementation. |
 | `knurl -h` or `knurl --help` | Print command usage. Use `knurl -a auth -h` for authentication usage. |
@@ -696,23 +696,43 @@ routes and the login endpoints require HTTPS.
 
 ### Authentication CLI
 
-| `knurl -a auth` command | Effect |
-| --- | --- |
-| `init DIRECTORY` | Initialize the private JSON store and encryption key. |
-| `prune DIRECTORY` | Remove expired flow state and locally invalidated machine credentials. |
-| `user-password DIRECTORY USER` | Read one password from standard input and set the account password. Password changes invalidate previously issued account state. |
-| `user-email DIRECTORY USER EMAIL` | Set the address for email-code login. |
-| `user-totp DIRECTORY USER [--rotate] [--users-id ID]` | Print an enrollment URI once. Use `--rotate` to replace the seed and `--users-id` for directory-backed identities. |
-| `user-enable DIRECTORY USER [--users-id ID]` | Enable the named account. |
-| `user-disable DIRECTORY USER [--users-id ID]` | Disable the account and invalidate existing account sessions and credentials. |
-| `client-issue DIRECTORY POLICY CLIENT` | Issue or replace a policy-scoped machine secret and print it once. |
-| `client-revoke DIRECTORY POLICY CLIENT` | Revoke that client credential. |
+Pass operation and input flags in either order. `-s, --store=DIRECTORY`
+defaults to `./auth-state` and is available for every operation. Long
+options with values accept both `--option=value` and `--option value`.
+`knurl -a auth`, `-a auth -h` and `-a auth --help` display the options.
+
+| Operation flag | Inputs | Effect |
+| --- | --- | --- |
+| `-i, --init` | | Initialize the private JSON store and encryption key. |
+| `--prune` | | Remove expired flow state and locally invalidated machine credentials. |
+| `-P, --user-password` | `-u, --user=USER` | Read a password from standard input. Changing it invalidates previously issued account state. |
+| `--user-email` | `-u, --user=USER`, `-e, --email=ADDRESS` | Set the address for email-code login. |
+| `-t, --user-totp` | `-u, --user=USER`, optional `-r, --rotate` and `--users-id=ID` | Print an enrollment URI once. Rotate replaces the existing seed. |
+| `--user-enable` | `-u, --user=USER`, optional `--users-id=ID` | Enable the named account. |
+| `--user-disable` | `-u, --user=USER`, optional `--users-id=ID` | Disable the account and invalidate its sessions and credentials. |
+| `--client-issue` | `-p, --policy=NAME`, `-c, --client=ID` | Issue or replace a policy-scoped Basic secret and print it once. |
+| `--client-revoke` | `-p, --policy=NAME`, `-c, --client=ID` | Revoke the Basic credential. |
+| `-I, --key-issue` | `-p, --policy=NAME`, `-k, --key-id=ID` | Issue or rotate an opaque Bearer API key and print it once. |
+| `-R, --key-revoke` | `-p, --policy=NAME`, `-k, --key-id=ID` | Revoke the Bearer API key. |
+
+`--policy` takes the exact name you choose for `knurl.auth{name = ...}`. For
+example, use `--policy=api` with `name = 'api'`. Policy names and external
+backend IDs are case-sensitive and use 1 to 128 ASCII letters, digits, dots,
+underscores, or hyphens. `--users-id` matches the C policy's external
+`users_id`. `--client` is the HTTP Basic username. `--key-id` is your label
+for a Bearer key, such as `deployment`. Reuse the policy and identifier to
+rotate or revoke the credential.
+
+When you omit the operation, `--store` alone initializes that store,
+`--email` selects `--user-email`, and `--rotate` selects `--user-totp`.
+Issuance and revocation take an explicit operation flag.
 
 ### Lua auth policy and upstream clients
 
 `knurl.auth{...}` accepts `name`, `store`, `method`, `login`,
 `session_seconds`, `smtp`, `client_id`, `client_secret`, `oidc` and `steps`.
-The default `method` is `session` and the default `login` is `password`.
+Methods are `session` (default), `machine` and `bearer`. The default
+`login` is `password`.
 Use `login = 'totp'` or `'email'` for the flows below. A named policy keeps
 its credentials separate from other policies in the same store. Route and group
 attachments and native auth endpoints retain the policy. Explicit `close()`,
@@ -738,9 +758,9 @@ seed, then prints the enrollment URI once for the user's authenticator. Use
 `--rotate` to replace an existing enrollment.
 
 ```sh
-knurl -a auth init ./auth-state
-knurl -a auth user-password ./auth-state alice
-knurl -a auth user-totp ./auth-state alice
+knurl -a auth -i
+knurl -a auth -P -u alice
+knurl -a auth -t -u alice
 ```
 
 ```lua
@@ -808,7 +828,7 @@ Sign in on the TOTP-required route with a fresh code after confirmation.
 The operator CLI can replace an enrollment directly.
 
 An application receives `req.auth.subject` and `req.auth.method`. The method
-is `session` or `machine`. C handlers use `knurl_request_auth()` or
+is `session`, `machine` or `bearer`. C handlers use `knurl_request_auth()` or
 `knurl_request_snapshot_auth()` from a native reader callback. Lua can also
 assign a default policy with `server:group{prefix = '/private', auth = account}`.
 `route:set_auth(policy)` or `group:set_auth(policy)` replaces an attachment
@@ -816,7 +836,7 @@ before the server runs. An explicit route policy takes precedence over its group
 
 ### Email login
 
-Set the delivery address with `knurl -a auth user-email ./auth-state alice alice@example.com`.
+Set the delivery address with `knurl -a auth -u alice -e alice@example.com`.
 Use `login = 'email'` and provide `smtp` in the policy.
 
 ```lua
@@ -875,18 +895,18 @@ For a machine policy, the final HTTP 201 returns `client_id` and
 protected by the named policy. The authenticated subject is the account
 that completed the workflow. Account changes invalidate its issued
 credentials. An operator can revoke an individual credential with
-`knurl -a auth client-revoke ./auth-state deployment <client_id>`. For a
+`knurl -a auth --client-revoke -p deployment -c <client_id>`. For a
 browser policy, choose `method = 'session'`. The final HTTP 204 sets the
 policy's session cookie and the existing logout route revokes it.
 
 ### Machine authentication
 
-Issue a client secret with `knurl -a auth client-issue ./auth-state service deployment`.
+Issue a client secret with `knurl -a auth --client-issue -p service -c deployment`.
 This prints the secret once. Set `name = 'service'`, `method = 'machine'`, and
 `store = './auth-state'` in the policy and attach it to the machine routes.
 Each credential belongs to its named policy, so policies can share the same store.
 Clients send HTTP Basic credentials over TLS. Use
-`knurl -a auth client-revoke ./auth-state service deployment` to revoke it, or issue it
+`knurl -a auth --client-revoke -p service -c deployment` to revoke it, or issue it
 again to rotate its secret.
 
 For a single client, you can supply `client_id` and a random `client_secret`
@@ -916,6 +936,44 @@ Responses on authenticated routes use `Cache-Control: private, no-store`.
 The native reverse proxy removes Knurl session cookies from default upstream
 requests on all routes. It also drops the consumed machine `Authorization`
 header.
+
+### Opaque Bearer API keys
+
+Initialize a private state directory, then issue a key in the named policy.
+
+```sh
+knurl -a auth -i
+knurl -a auth -I -p api -k deployment
+```
+
+The command prints the key once. Store it securely on the client and send it
+over HTTPS in `Authorization: Bearer <key>`. This script uses the same store
+and policy. It expects a certificate and private key for `localhost`.
+
+```lua
+local knurl = require('knurl')
+local server <close> = assert(knurl.server{
+  listeners = {{kind = 'https', port = 8443, identity = 1}},
+  tls = {identities = {{
+    domains = {'localhost'}, certificate = 'cert.pem', private_key = 'key.pem',
+  }}},
+})
+local api <close> = assert(knurl.auth{
+  name = 'api', store = './auth-state', method = 'bearer',
+})
+assert(server:text{path = '/api/status', auth = api, body = 'ready'})
+assert(server:run())
+```
+
+Run the script with `knurl FILE`. The auth worker verifies the key against
+its keyed digest in the store. In a Lua handler, `req.auth.method` is
+`'bearer'` and `req.auth.subject` is the key ID. The native proxy strips the
+consumed Authorization header.
+
+Run `--key-issue` again for the same policy and key ID to rotate the key.
+Run `knurl -a auth -R -p api -k deployment` to revoke it.
+Changes apply to subsequent requests without a restart. Keys stay valid until
+replaced or revoked. A Basic credential with the same name remains independent.
 
 ### OAuth2 for a reverse proxy
 
@@ -971,7 +1029,7 @@ One interprocess lock protects updates and operations that read multiple files.
 Knurl syncs and atomically replaces each changed JSON file. Disabling a user
 changes the account revision, which invalidates existing sessions without a
 session-file rewrite. TOTP replay checks use the enrollment ID so seed rotation
-starts a new counter. Use `knurl -a auth prune ./auth-state` to remove expired
+starts a new counter. Use `knurl -a auth --prune` to remove expired
 state and machine credentials invalidated by local account changes. Run the
 store on a local filesystem that supports advisory locks and atomic rename.
 
@@ -985,8 +1043,8 @@ for account state. The verified identity also exposes `users_id`, including
 as `req.auth.users_id` when available in Lua.
 
 The JSON store lets independent backends share a state directory. For a scoped
-operator enrollment, use `knurl -a auth user-totp ./auth-state alice --users-id staff-ldap`.
-The same option applies to `user-enable` and `user-disable`. The external
+operator enrollment, use `knurl -a auth -t -u alice --users-id staff-ldap`.
+The same option applies to `--user-enable` and `--user-disable`. The external
 backend manages passwords and email addresses.
 
 A provider verifies one named user directly and returns its canonical subject.

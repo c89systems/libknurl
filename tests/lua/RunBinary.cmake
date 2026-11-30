@@ -5,7 +5,8 @@ file(REMOVE "${WORK}/server.log")
 function(check_help heading)
   foreach(flag --help -h)
     execute_process(COMMAND ${EMULATOR} "${BINARY}" ${ARGN} "${flag}"
-      RESULT_VARIABLE status OUTPUT_VARIABLE output ERROR_VARIABLE errors)
+      WORKING_DIRECTORY "${WORK}" RESULT_VARIABLE status
+      OUTPUT_VARIABLE output ERROR_VARIABLE errors)
     if(NOT status STREQUAL "0" OR NOT errors STREQUAL "" OR NOT output MATCHES "^${heading}")
       message(FATAL_ERROR "Unexpected help result (${ARGN} ${flag}, ${status})\n${output}${errors}")
     endif()
@@ -27,13 +28,29 @@ function(check_help heading)
         "  -h, --help +Display this help"
         "      --version +Print version information"
         "  run .*Run a Lua script"
-        "  auth .*Manage authentication state[.] See -a auth --help"
+        "  auth \\[OPTION\\][.][.][.] +Manage authentication state[.] See -a auth --help"
         "  docs +Print the Markdown reference"
         "  source +Print the bundled Lua module sources")
       if(NOT expected MATCHES "\n${row}")
         message(FATAL_ERROR "Missing help entry matching '${row}':\n${expected}")
       endif()
     endforeach()
+  else()
+    foreach(row "Operations:" "Options:" "-i, --init" "-s, --store=DIRECTORY"
+        "-u, --user=USER" "-P, --user-password" "-t, --user-totp"
+        "-I, --key-issue" "-R, --key-revoke" "--store alone implies --init"
+        "Both require --policy and --key-id." "Both require --policy and --client."
+        "-p, --policy=NAME" "Match the name in knurl.auth{name = 'api'}"
+        "Match users_id on an external C user backend"
+        "Client identifier used as the Basic username."
+        "Your label for a Bearer key, such as deployment."
+        "knurl -a auth --key-issue --policy=api --key-id=deployment")
+      string(FIND "${expected}" "${row}" found)
+      if(found EQUAL -1)
+        message(FATAL_ERROR "Missing auth help entry '${row}'")
+      endif()
+    endforeach()
+    check_cli("${expected}" ${ARGN})
   endif()
 endfunction()
 
@@ -45,13 +62,51 @@ function(check_cli expected)
   endif()
 endfunction()
 
+function(reject_auth diagnostic)
+  execute_process(COMMAND ${EMULATOR} "${BINARY}" -a auth ${ARGN}
+    WORKING_DIRECTORY "${WORK}" RESULT_VARIABLE status
+    OUTPUT_VARIABLE output ERROR_VARIABLE errors)
+  if(NOT status STREQUAL "2" OR NOT output STREQUAL "" OR
+      NOT errors MATCHES "^knurl auth: ${diagnostic}")
+    message(FATAL_ERROR "Unexpected auth result for ${ARGN} (${status}): ${errors}")
+  endif()
+endfunction()
+
 if(MODE STREQUAL "normal")
   string(CONCAT heading
     "knurl and libknurl Copyright [(]c[)] 2026 C89 Systems AB https://c89[.]systems\n\n"
     "Usage: knurl \\[OPTION\\] \\[ARGUMENT\\][.][.][.]\n")
   check_help("${heading}")
-  check_help("Usage: knurl -a auth init" -a auth)
-  check_help("Usage: knurl -a auth init" --action auth)
+  set(base_work "${WORK}")
+  set(WORK "${WORK}/auth-cli")
+  file(REMOVE_RECURSE "${WORK}")
+  file(MAKE_DIRECTORY "${WORK}")
+  check_help("Usage: knurl -a auth \\[OPTION\\][.][.][.]" -a auth)
+  check_help("Usage: knurl -a auth \\[OPTION\\][.][.][.]" --action auth)
+  reject_auth("unexpected argument" init legacy-store)
+  reject_auth("unexpected argument" --init stray)
+  reject_auth("unexpected argument" --key-is)
+  reject_auth("unexpected argument" --init=yes)
+  reject_auth("--store requires a value" --init --store=)
+  reject_auth("--store requires a value" --store --init)
+  reject_auth("--store was supplied more than once" -s first --store=second)
+  reject_auth("select exactly one operation" -i --prune)
+  reject_auth("select one operation" -p api -k pipeline)
+  reject_auth("--user is required" -e alice@example.test)
+  reject_auth("--key-id is required" -I -p api)
+  reject_auth("--rotate does not apply" --client-revoke -p api -c pipeline -r)
+  reject_auth("--rotate takes no value" -t -u alice -r=yes)
+  if(EXISTS "${WORK}/auth-state" OR EXISTS "${WORK}/legacy-store")
+    message(FATAL_ERROR "Auth help or invalid arguments created a store")
+  endif()
+  check_cli("" -a auth -i)
+  check_cli("" --action=auth --prune)
+  check_cli("" -a auth -s "alternate store")
+  if(NOT EXISTS "${WORK}/auth-state/accounts.json" OR
+      NOT EXISTS "${WORK}/alternate store/accounts.json")
+    message(FATAL_ERROR "Auth defaults did not initialize the expected stores")
+  endif()
+  set(WORK "${base_work}")
   set(script [=[
 local filename, flag = ...
 assert(arg[0] == filename and arg[1] == filename and arg[2] == flag and flag == '-a')

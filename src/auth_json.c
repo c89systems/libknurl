@@ -252,13 +252,17 @@ knurl_status knurl_auth_json_init(const char *path, knurl_error *error)
 knurl_status knurl_auth_json_open(const char *path, knurl_auth_json **out,
                                   knurl_error *error)
 {
-    static const knurl_auth_json methods = {knurl_auth_json_close,
-                                            knurl_auth_json_admin,
-                                            knurl_auth_json_issue,
-                                            knurl_auth_json_revoke,
-                                            knurl_auth_json_enroll_totp,
-                                            knurl_auth_json_prune,
-                                            NULL};
+    static const knurl_auth_json methods = {
+        knurl_auth_json_close,
+        knurl_auth_json_admin,
+        knurl_auth_json_issue,
+        knurl_auth_json_revoke,
+        knurl_auth_json_enroll_totp,
+        knurl_auth_json_prune,
+        NULL,
+        knurl_auth_json_issue_bearer,
+        knurl_auth_json_revoke_bearer,
+    };
     struct knurl_auth_json_impl *impl;
     knurl_auth_json *json;
     knurl_status status;
@@ -313,6 +317,7 @@ static enum auth_collection collection(const char *key)
     switch (key[0]) {
     case 'u':
     case 'c':
+    case 'b':
     case 'y':
         return AUTH_ACCOUNTS;
     case 's':

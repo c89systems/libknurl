@@ -86,6 +86,9 @@ void knurl_auth_job_free(struct knurl_auth_job *);
 const char *knurl_auth_challenge(const knurl_auth *);
 knurl_status knurl_auth_machine_verify(knurl_auth_exchange *, knurl_auth *,
                                        knurl_error *);
+knurl_status knurl_auth_json_verify_bearer(knurl_auth_json *,
+                                           knurl_auth_exchange *,
+                                           knurl_error *);
 knurl_status knurl_auth_oidc_init(const knurl_auth_oidc *,
                                   struct knurl_auth_issuer **, knurl_error *);
 void knurl_auth_oidc_close(struct knurl_auth_issuer *);

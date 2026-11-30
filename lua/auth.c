@@ -206,7 +206,8 @@ static int new_policy(lua_State *L)
         !rl_field_string(L, 1, "login", &login) ||
         !rl_field_size(L, 1, "session_seconds", &lifetime) ||
         lifetime > 2592000UL ||
-        (strcmp(method, "session") && strcmp(method, "machine")) ||
+        (strcmp(method, "session") && strcmp(method, "machine") &&
+         strcmp(method, "bearer")) ||
         (strcmp(login, "password") && strcmp(login, "totp") &&
          strcmp(login, "email")))
         return rl_result(
@@ -215,6 +216,8 @@ static int new_policy(lua_State *L)
     config.session_seconds = (unsigned long)lifetime;
     if (!strcmp(method, "machine"))
         config.method = KNURL_AUTH_MACHINE;
+    else if (!strcmp(method, "bearer"))
+        config.method = KNURL_AUTH_BEARER;
     if (!strcmp(login, "totp"))
         config.login = KNURL_AUTH_LOGIN_TOTP;
     else if (!strcmp(login, "email"))

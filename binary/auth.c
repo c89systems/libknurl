@@ -7,22 +7,233 @@
 #include <termios.h>
 #include <unistd.h>
 
-static int usage(FILE *out)
+enum auth_operation {
+    AUTH_INIT,
+    AUTH_PRUNE,
+    AUTH_PASSWORD,
+    AUTH_EMAIL,
+    AUTH_TOTP,
+    AUTH_ENABLE,
+    AUTH_DISABLE,
+    AUTH_CLIENT_ISSUE,
+    AUTH_CLIENT_REVOKE,
+    AUTH_KEY_ISSUE,
+    AUTH_KEY_REVOKE,
+    AUTH_NO_OPERATION
+};
+
+enum auth_input {
+    AUTH_STORE,
+    AUTH_USER,
+    AUTH_ADDRESS,
+    AUTH_USERS_ID,
+    AUTH_POLICY,
+    AUTH_CLIENT,
+    AUTH_KEY_ID,
+    AUTH_ROTATE,
+    AUTH_INPUT_COUNT
+};
+
+#define INPUT(name) (1U << AUTH_##name)
+#define DEFAULT_STORE "./auth-state"
+
+struct auth_flag {
+    const char *long_name;
+    const char *short_name;
+};
+
+static const struct auth_flag input_flags[AUTH_INPUT_COUNT] = {
+    {"--store", "-s"},    {"--user", "-u"},   {"--email", "-e"},
+    {"--users-id", NULL}, {"--policy", "-p"}, {"--client", "-c"},
+    {"--key-id", "-k"},   {"--rotate", "-r"}};
+
+static const struct {
+    struct auth_flag flag;
+    unsigned int required;
+    unsigned int optional;
+} operations[AUTH_NO_OPERATION] = {
+    {{"--init", "-i"}, 0, 0},
+    {{"--prune", NULL}, 0, 0},
+    {{"--user-password", "-P"}, INPUT(USER), 0},
+    {{"--user-email", NULL}, INPUT(USER) | INPUT(ADDRESS), 0},
+    {{"--user-totp", "-t"}, INPUT(USER), INPUT(ROTATE) | INPUT(USERS_ID)},
+    {{"--user-enable", NULL}, INPUT(USER), INPUT(USERS_ID)},
+    {{"--user-disable", NULL}, INPUT(USER), INPUT(USERS_ID)},
+    {{"--client-issue", NULL}, INPUT(POLICY) | INPUT(CLIENT), 0},
+    {{"--client-revoke", NULL}, INPUT(POLICY) | INPUT(CLIENT), 0},
+    {{"--key-issue", "-I"}, INPUT(POLICY) | INPUT(KEY_ID), 0},
+    {{"--key-revoke", "-R"}, INPUT(POLICY) | INPUT(KEY_ID), 0}};
+
+struct auth_options {
+    enum auth_operation operation;
+    const char *values[AUTH_INPUT_COUNT];
+    unsigned int provided;
+};
+
+static int usage(void)
 {
     fputs(
-        "Usage: knurl -a auth init DIRECTORY\n"
-        "       knurl -a auth prune DIRECTORY\n"
-        "       knurl -a auth user-password DIRECTORY USER  < password.txt\n"
-        "       knurl -a auth user-email DIRECTORY USER EMAIL\n"
-        "       knurl -a auth user-totp DIRECTORY USER [--rotate] [--users-id "
-        "ID]\n"
-        "       knurl -a auth user-enable|user-disable DIRECTORY USER "
-        "[--users-id ID]\n"
-        "       knurl -a auth client-issue|client-revoke DIRECTORY POLICY "
-        "CLIENT\n"
-        "       knurl -a auth -h | --help\n",
-        out);
-    return out == stdout ? 0 : 2;
+        "Usage: knurl -a auth [OPTION]...\n"
+        "Manage a private authentication store.\n\n"
+        "Operations:\n"
+        "  -i, --init             Create the private store and its key.\n"
+        "      --prune            Remove expired or invalidated state.\n"
+        "  -P, --user-password    Set a password from stdin. Requires --user.\n"
+        "      --user-email       Set the login address.\n"
+        "                         Requires --user and --email.\n",
+        stdout);
+    fputs(
+        "  -t, --user-totp        Print a TOTP enrollment URI. Requires "
+        "--user.\n"
+        "                         Accepts --rotate and --users-id.\n"
+        "      --user-enable      Enable an account. Requires --user.\n"
+        "      --user-disable     Disable an account and revoke its sessions\n"
+        "                         and credentials. Requires --user.\n"
+        "                         Enable and disable also accept --users-id.\n",
+        stdout);
+    fputs("      --client-issue     Issue or rotate a Basic secret and print "
+          "it once.\n"
+          "      --client-revoke    Revoke a Basic credential.\n"
+          "                         Both require --policy and --client.\n"
+          "  -I, --key-issue        Issue or rotate a Bearer key and print it "
+          "once.\n"
+          "  -R, --key-revoke       Revoke a Bearer key.\n"
+          "                         Both require --policy and --key-id.\n\n",
+          stdout);
+    fputs(
+        "Options:\n"
+        "  -s, --store=DIRECTORY  Private state directory, such as /srv/auth.\n"
+        "                         Defaults to " DEFAULT_STORE
+        " in the working directory.\n"
+        "  -u, --user=USER        Account name, such as alice. For "
+        "--users-id,\n"
+        "                         use the canonical name from that backend.\n"
+        "  -e, --email=ADDRESS    Address for login codes, such as "
+        "alice@example.com.\n"
+        "  -r, --rotate           Replace an existing TOTP seed.\n",
+        stdout);
+    fputs("      --users-id=ID      Match users_id on an external C user "
+          "backend,\n"
+          "                         such as staff-ldap. Defaults to native "
+          "accounts.\n"
+          "  -p, --policy=NAME      Match the name in knurl.auth{name = 'api'} "
+          "or\n"
+          "                         knurl_auth_config.name. You choose the "
+          "name.\n"
+          "  -c, --client=ID        Client identifier used as the Basic "
+          "username.\n"
+          "  -k, --key-id=ID        Your label for a Bearer key, such as "
+          "deployment.\n"
+          "  -h, --help             Display this help and exit.\n",
+          stdout);
+    fputs(
+        "\nPolicy and backend names use 1 to 128 ASCII letters, digits, dots,\n"
+        "underscores, or hyphens. Names are case-sensitive. User, client, and\n"
+        "key identifiers also allow @ and +. To rotate or revoke a "
+        "credential,\n"
+        "reuse its policy name and client or key identifier.\n"
+        "\nSelect at most one operation. --store alone implies --init.\n"
+        "--email implies --user-email and --rotate implies --user-totp.\n",
+        stdout);
+    fputs(
+        "\nExamples:\n"
+        "  knurl -a auth --init\n"
+        "  knurl -a auth -P -u alice\n"
+        "  knurl -a auth -u alice -e alice@example.com\n"
+        "  knurl -a auth --client-issue --policy=service --client=pipeline\n"
+        "  knurl -a auth --key-issue --policy=api --key-id=deployment\n"
+        "\nIn Lua, set method = 'machine' on the Basic policy and\n"
+        "method = 'bearer' on the Bearer policy. Use the same name and store\n"
+        "in Lua and here. See knurl -a docs for complete examples.\n",
+        stdout);
+    return 0;
+}
+
+static int option_error(const char *option, const char *message)
+{
+    fprintf(stderr, "knurl auth: %s%s%s\n", option != NULL ? option : "",
+            option != NULL ? " " : "", message);
+    return 2;
+}
+
+static int flag_matches(const struct auth_flag *flag, const char *argument,
+                        size_t length)
+{
+    return (strlen(flag->long_name) == length &&
+            strncmp(argument, flag->long_name, length) == 0) ||
+           (flag->short_name != NULL && length == 2 &&
+            strncmp(argument, flag->short_name, length) == 0);
+}
+
+static int parse_options(int argc, char **argv, struct auth_options *options)
+{
+    size_t j;
+    int i;
+    unsigned int required, allowed;
+    memset(options, 0, sizeof(*options));
+    options->operation = AUTH_NO_OPERATION;
+    options->values[AUTH_STORE] = DEFAULT_STORE;
+    for (i = 0; i < argc; ++i) {
+        const char *argument = argv[i], *value = strchr(argument, '=');
+        size_t length =
+            value != NULL ? (size_t)(value - argument) : strlen(argument);
+        for (j = 0; j < AUTH_NO_OPERATION; ++j)
+            if (value == NULL &&
+                flag_matches(&operations[j].flag, argument, length))
+                break;
+        if (j < AUTH_NO_OPERATION) {
+            if (options->operation != AUTH_NO_OPERATION)
+                return option_error(NULL, "select exactly one operation");
+            options->operation = (enum auth_operation)j;
+            continue;
+        }
+        for (j = 0; j < AUTH_INPUT_COUNT; ++j)
+            if (flag_matches(&input_flags[j], argument, length))
+                break;
+        if (j == AUTH_INPUT_COUNT)
+            return option_error(NULL,
+                                "unexpected argument. See -a auth --help");
+        if (options->provided & (1U << j))
+            return option_error(input_flags[j].long_name,
+                                "was supplied more than once");
+        options->provided |= 1U << j;
+        if (j == AUTH_ROTATE) {
+            if (value != NULL)
+                return option_error(input_flags[j].long_name, "takes no value");
+        } else {
+            if (value != NULL)
+                ++value;
+            else if (i + 1 < argc && argv[i + 1][0] != '-')
+                value = argv[++i];
+            if (value == NULL || *value == 0)
+                return option_error(input_flags[j].long_name,
+                                    "requires a value");
+            options->values[j] = value;
+        }
+    }
+    if (options->operation == AUTH_NO_OPERATION) {
+        if (options->provided & INPUT(ADDRESS))
+            options->operation = AUTH_EMAIL;
+        else if (options->provided & INPUT(ROTATE))
+            options->operation = AUTH_TOTP;
+        else if (options->provided == INPUT(STORE))
+            options->operation = AUTH_INIT;
+        else
+            return option_error(NULL,
+                                "select one operation. See -a auth --help");
+    }
+    required = operations[options->operation].required;
+    allowed = required | operations[options->operation].optional | INPUT(STORE);
+    for (j = 0; j < AUTH_INPUT_COUNT; ++j) {
+        unsigned int bit = 1U << j;
+        if ((required & bit) && !(options->provided & bit))
+            return option_error(input_flags[j].long_name,
+                                "is required for this operation");
+        if ((options->provided & bit) && !(allowed & bit))
+            return option_error(input_flags[j].long_name,
+                                "does not apply to this operation");
+    }
+    return 0;
 }
 
 static void clear(char *text, size_t length)
@@ -86,98 +297,97 @@ static int read_secret(char *out, size_t capacity, const char *label)
 
 int knurl_auth_cli(int argc, char **argv)
 {
-    static const struct {
-        const char *name;
-        knurl_auth_admin op;
-        int args;
-    } commands[] = {{"user-password", KNURL_AUTH_USER_PASSWORD, 3},
-                    {"user-email", KNURL_AUTH_USER_EMAIL, 4},
-                    {"user-enable", KNURL_AUTH_USER_ENABLE, 3},
-                    {"user-disable", KNURL_AUTH_USER_DISABLE, 3}};
+    struct auth_options options;
     knurl_auth_json *json = NULL;
     knurl_error error;
     knurl_status status;
-    const char *value = NULL, *users_id = NULL;
+    const char *store, *user, *users_id, *policy, *print_error = NULL;
     char secret[1026];
-    size_t i;
-    int enroll, issue, revoke;
-    if (argc == 1 &&
-        (strcmp(argv[0], "-h") == 0 || strcmp(argv[0], "--help") == 0))
-        return usage(stdout);
-    if (argc == 2 && strcmp(argv[0], "init") == 0) {
-        status = knurl_auth_json_init(argv[1], &error);
+    int result;
+    if (argc == 0 || (argc == 1 && (strcmp(argv[0], "-h") == 0 ||
+                                    strcmp(argv[0], "--help") == 0)))
+        return usage();
+    result = parse_options(argc, argv, &options);
+    if (result != 0)
+        return result;
+    store = options.values[AUTH_STORE];
+    if (options.operation == AUTH_INIT) {
+        status = knurl_auth_json_init(store, &error);
         goto done;
     }
-    if (argc == 2 && strcmp(argv[0], "prune") == 0) {
-        status = knurl_auth_json_open(argv[1], &json, &error);
-        if (status == KNURL_OK)
-            status = knurl_auth_json_prune(json, &error);
-        goto done;
-    }
-    if (argc < 3)
-        return usage(stderr);
-    if (argc >= 5 && strcmp(argv[argc - 2], "--users-id") == 0) {
-        users_id = argv[argc - 1];
-        argc -= 2;
-    }
-    enroll = strcmp(argv[0], "user-totp") == 0;
-    issue = strcmp(argv[0], "client-issue") == 0;
-    revoke = strcmp(argv[0], "client-revoke") == 0;
-    for (i = 0; i < sizeof(commands) / sizeof(commands[0]); ++i)
-        if (strcmp(argv[0], commands[i].name) == 0)
-            break;
-    if ((users_id != NULL && !enroll && strcmp(argv[0], "user-enable") != 0 &&
-         strcmp(argv[0], "user-disable") != 0) ||
-        (enroll && argc != 3 && (argc != 4 || strcmp(argv[3], "--rotate"))) ||
-        ((issue || revoke) && argc != 4) ||
-        (!enroll && !issue && !revoke &&
-         (i == sizeof(commands) / sizeof(commands[0]) ||
-          argc != commands[i].args)))
-        return usage(stderr);
-    status = knurl_auth_json_open(argv[1], &json, &error);
+    status = knurl_auth_json_open(store, &json, &error);
     if (status != KNURL_OK)
         goto done;
-    if (enroll || issue || revoke) {
-        if (enroll)
-            status = knurl_auth_json_enroll_totp(json, users_id, argv[2],
-                                                 argc == 4, secret, &error);
-        else if (issue)
-            status =
-                knurl_auth_json_issue(json, argv[2], argv[3], secret, &error);
-        else
-            status = knurl_auth_json_revoke(json, argv[2], argv[3], &error);
-        if (!revoke && status == KNURL_OK &&
-            (puts(secret) == EOF || fflush(stdout) != 0)) {
-            fputs(enroll ? "knurl auth: enrollment was stored but could not be "
-                           "printed; run with --rotate\n"
-                         : "knurl auth: credential was issued but could not be "
-                           "printed; issue it again\n",
-                  stderr);
-            clear(secret, sizeof(secret));
-            knurl_auth_json_close(json);
-            return 1;
-        }
-        goto done;
-    }
-    if (commands[i].op == KNURL_AUTH_USER_PASSWORD) {
+
+    user = options.values[AUTH_USER];
+    users_id = options.values[AUTH_USERS_ID];
+    policy = options.values[AUTH_POLICY];
+    switch (options.operation) {
+    case AUTH_PRUNE:
+        status = json->prune(json, &error);
+        break;
+    case AUTH_PASSWORD:
         if (!read_secret(secret, sizeof(secret), "Password")) {
-            fputs("knurl auth: enter a single credential on standard input\n",
-                  stderr);
             clear(secret, sizeof(secret));
             knurl_auth_json_close(json);
-            return 2;
+            return option_error(NULL, "enter a single password on stdin");
         }
-        value = secret;
-    } else if (commands[i].op == KNURL_AUTH_USER_EMAIL) {
-        value = argv[3];
+        status = json->admin(json, KNURL_AUTH_USER_PASSWORD, NULL, user, secret,
+                             &error);
+        break;
+    case AUTH_EMAIL:
+        status = json->admin(json, KNURL_AUTH_USER_EMAIL, NULL, user,
+                             options.values[AUTH_ADDRESS], &error);
+        break;
+    case AUTH_TOTP:
+        status = json->enroll_totp(json, users_id, user,
+                                   (options.provided & INPUT(ROTATE)) != 0,
+                                   secret, &error);
+        print_error = "enrollment was stored but could not be printed. "
+                      "Run with --rotate";
+        break;
+    case AUTH_ENABLE:
+    case AUTH_DISABLE:
+        status = json->admin(json,
+                             options.operation == AUTH_ENABLE
+                                 ? KNURL_AUTH_USER_ENABLE
+                                 : KNURL_AUTH_USER_DISABLE,
+                             users_id, user, NULL, &error);
+        break;
+    case AUTH_CLIENT_ISSUE:
+        status = json->issue(json, policy, options.values[AUTH_CLIENT], secret,
+                             &error);
+        print_error = "credential was issued but could not be printed. "
+                      "Issue it again";
+        break;
+    case AUTH_CLIENT_REVOKE:
+        status =
+            json->revoke(json, policy, options.values[AUTH_CLIENT], &error);
+        break;
+    case AUTH_KEY_ISSUE:
+        status = json->issue_bearer(json, policy, options.values[AUTH_KEY_ID],
+                                    secret, &error);
+        print_error = "credential was issued but could not be printed. "
+                      "Issue it again";
+        break;
+    case AUTH_KEY_REVOKE:
+        status = json->revoke_bearer(json, policy, options.values[AUTH_KEY_ID],
+                                     &error);
+        break;
+    case AUTH_INIT:
+    case AUTH_NO_OPERATION:
+        break;
     }
-    status = knurl_auth_json_admin(json, commands[i].op, users_id, argv[2],
-                                   value, &error);
 done:
+    if (status == KNURL_OK && print_error != NULL &&
+        (puts(secret) == EOF || fflush(stdout) != 0)) {
+        fprintf(stderr, "knurl auth: %s\n", print_error);
+        result = 1;
+    }
     clear(secret, sizeof(secret));
     knurl_auth_json_close(json);
     if (status == KNURL_OK)
-        return 0;
+        return result;
     fprintf(stderr, "knurl auth: %s\n", error.message);
     return 1;
 }

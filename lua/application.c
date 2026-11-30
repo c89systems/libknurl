@@ -177,8 +177,12 @@ void rl_push_request(lua_State *L, const knurl_request_snapshot *request,
             lua_pushstring(L, identity->users_id);
             lua_setfield(L, -2, "users_id");
         }
-        lua_pushstring(L, identity->method == KNURL_AUTH_MACHINE ? "machine"
-                                                                 : "session");
+        if (identity->method == KNURL_AUTH_BEARER)
+            lua_pushliteral(L, "bearer");
+        else
+            lua_pushstring(L, identity->method == KNURL_AUTH_MACHINE
+                                  ? "machine"
+                                  : "session");
         lua_setfield(L, -2, "method");
         lua_setfield(L, -2, "auth");
     }

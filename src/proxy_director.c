@@ -397,7 +397,9 @@ knurl_status knurl_proxy_director_prepare(
         const char *value = sanitized->fields[i].value;
         char *cookies = NULL;
         int copied;
-        if (identity != NULL && identity->method == KNURL_AUTH_MACHINE &&
+        if (identity != NULL &&
+            (identity->method == KNURL_AUTH_MACHINE ||
+             identity->method == KNURL_AUTH_BEARER) &&
             knurl_text_equal_case(name, "authorization"))
             continue;
         if (knurl_text_equal_case(name, "cookie") &&

@@ -9,6 +9,7 @@ end
 local login <close> = check(knurl.auth{name = 'browser', store = work .. '/state'})
 local otp <close> = check(knurl.auth{name = 'otp', store = work .. '/state', login = 'totp'})
 local machine <close> = check(knurl.auth{name = 'machine', store = work .. '/state', method = 'machine'})
+local bearer <close> = check(knurl.auth{name = 'machine', store = work .. '/state', method = 'bearer'})
 local provision <close> = check(knurl.auth{
   name = 'provision', store = work .. '/state', method = 'machine', steps = {'password'},
 })
@@ -36,6 +37,14 @@ check(server:text{path = '/service', auth = service, body = 'allowed'})
 check(server:text{path = '/machine', auth = machine, body = 'allowed'})
 check(server:text{path = '/machine-other', auth = other, body = 'allowed'})
 check(server:text{path = '/issued', auth = provision, body = 'allowed'})
+local keys = check(server:group{prefix = '/keys', auth = bearer})
+check(keys:route{
+  path = '/status',
+  handler = function(req)
+    assert(req.auth.method == 'bearer')
+    return {body = req.auth.method .. ':' .. req.auth.subject}
+  end,
+})
 check(server:auth_workflow{path = '/provision', auth = provision})
 check(server:proxy{path = '/unavailable-token', target = 'https://localhost:' .. port, oauth2 = oauth})
 check(server:proxy{
@@ -62,4 +71,6 @@ check(app:route{
 })
 assert(not server:text{path = '/invalid', auth = function() end, body = 'no'})
 assert(not knurl.auth{name = 'invalid', store = work .. '/state', steps = {'totp', 'password'}})
+assert(not knurl.auth{name = 'invalid', method = 'bearer'})
+assert(not knurl.auth{name = 'invalid', method = 'bearer', store = work .. '/state', steps = {'password'}})
 check(server:run())

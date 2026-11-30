@@ -6,7 +6,7 @@ available to a Lua host. The module calls libknurl's public C API.
 
 Run `knurl -a docs` for the [standalone manual](knurl.md) or `knurl -a source`
 for the bundled Lua files. The default action and `-a run` both accept files
-without a `.lua` extension. Use `knurl -a auth -h` for administrative commands.
+without a `.lua` extension. Use `knurl -a auth -h` for authentication flags.
 
 ## Build and run
 

@@ -454,7 +454,7 @@ static pid_t proxy_fixture(struct fixture *f)
         return pid;
     }
     alarm(15);
-    for (i = 0; i < 2; ++i) {
+    for (i = 0; i < 3; ++i) {
         fd = accept(listener, NULL, NULL);
         CHECK(fd >= 0 && setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout,
                                     sizeof(timeout)) == 0);
@@ -1551,6 +1551,47 @@ static void mail_delivery(struct fixture *f)
     CHECK(exchange(f, 1, "POST", "/mail-workflow", NULL, form, out) == 204);
 }
 
+static void bearer_keys(struct fixture *f, const char *basic)
+{
+    char first[KNURL_AUTH_BEARER_KEY_CAPACITY];
+    char rotated[KNURL_AUTH_BEARER_KEY_CAPACITY];
+    char header[192], replacement[192], duplicate[384], out[4096];
+    CHECK(exchange(f, 1, "GET", "/api-key", NULL, NULL, out) == 401 &&
+          strstr(out, "www-authenticate: Bearer realm=\"knurl\"\r\n") != NULL);
+    CHECK(exchange(f, 1, "GET", "/api-key", basic, NULL, out) == 401);
+    CHECK(knurl_auth_json_issue_bearer(f->store, "machine", "bad id", first,
+                                       NULL) == KNURL_INVALID &&
+          first[0] == 0);
+    CHECK(knurl_auth_json_issue_bearer(f->store, "machine", "pipeline", first,
+                                       NULL) == KNURL_OK);
+    CHECK(strlen(first) == KNURL_AUTH_BEARER_KEY_CAPACITY - 1);
+    snprintf(header, sizeof(header), "Authorization: bearer %s\r\n", first);
+    CHECK(exchange(f, 0, "GET", "/api-key", header, NULL, out) == 403);
+    CHECK(exchange(f, 1, "GET", "/api-key", header, NULL, out) == 200 &&
+          strcmp(strstr(out, "\r\n\r\n") + 4, "pipeline") == 0);
+    CHECK(exchange(f, 1, "GET", "/api-key-other", header, NULL, out) == 401);
+    CHECK(exchange(f, 1, "GET", "/machine", header, NULL, out) == 401);
+    snprintf(duplicate, sizeof(duplicate), "%s%s", header, header);
+    CHECK(exchange(f, 1, "GET", "/api-key", duplicate, NULL, out) == 401);
+    CHECK(exchange(f, 1, "GET", "/api-key-proxy", header, NULL, out) == 200 &&
+          strstr(out, "\r\nproxy") != NULL);
+    CHECK(f->store->issue_bearer(f->store, "machine", "pipeline", rotated,
+                                 NULL) == KNURL_OK &&
+          strcmp(first, rotated) != 0);
+    snprintf(replacement, sizeof(replacement), "Authorization: Bearer %s\r\n",
+             rotated);
+    CHECK(exchange(f, 1, "GET", "/api-key", header, NULL, out) == 401 &&
+          strstr(out, "error=\"invalid_token\"") != NULL);
+    CHECK(knurl_auth_json_revoke_bearer(f->store, "machine-other", "pipeline",
+                                        NULL) == KNURL_OK);
+    CHECK(knurl_auth_json_prune(f->store, NULL) == KNURL_OK);
+    CHECK(exchange(f, 1, "GET", "/api-key", replacement, NULL, out) == 200);
+    CHECK(f->store->revoke_bearer(f->store, "machine", "pipeline", NULL) ==
+          KNURL_OK);
+    CHECK(exchange(f, 1, "GET", "/api-key", replacement, NULL, out) == 401);
+    CHECK(exchange(f, 1, "GET", "/machine", basic, NULL, out) == 200);
+}
+
 static void exercise(struct fixture *f)
 {
     char out[4096], session[256], form[160], code[7], encoded[256], auth[320];
@@ -1670,6 +1711,7 @@ static void exercise(struct fixture *f)
     CHECK(exchange(f, 1, "GET", "/machine-other", auth, NULL, out) == 401);
     CHECK(exchange(f, 1, "GET", "/machine-proxy", auth, NULL, out) == 200);
     CHECK(strstr(out, "\r\nproxy") != NULL);
+    bearer_keys(f, auth);
     CHECK(knurl_auth_json_revoke(f->store, "machine-other", "pipeline", NULL) ==
           KNURL_OK);
     CHECK(exchange(f, 1, "GET", "/machine", auth, NULL, out) == 200);
@@ -1741,7 +1783,7 @@ static void routes(knurl_router *router, struct fixture *f)
     knurl_auth *browser, *otp, *email, *smtp, *external, *machine, *other,
         *slow, *issuer, *rotating, *ordered, *ordered_api, *external_machine,
         *external_email;
-    knurl_auth *mail_probe;
+    knurl_auth *mail_probe, *bearer, *bearer_other;
     knurl_route_group_config group_config;
     knurl_route_group *group;
     knurl_blocking_route_config app;
@@ -1801,6 +1843,14 @@ static void routes(knurl_router *router, struct fixture *f)
     CHECK(knurl_auth_new(&config, &machine, NULL) == KNURL_OK);
     config.name = "machine-other";
     CHECK(knurl_auth_new(&config, &other, NULL) == KNURL_OK);
+    knurl_auth_config_init(&config);
+    config.name = "machine";
+    config.method = KNURL_AUTH_BEARER;
+    CHECK(knurl_auth_new(&config, &bearer, NULL) == KNURL_INVALID);
+    config.json = f->store;
+    CHECK(knurl_auth_new(&config, &bearer, NULL) == KNURL_OK);
+    config.name = "machine-other";
+    CHECK(knurl_auth_new(&config, &bearer_other, NULL) == KNURL_OK);
     knurl_auth_config_init(&config);
     config.name = "slow";
     config.method = KNURL_AUTH_MACHINE;
@@ -1973,6 +2023,9 @@ static void routes(knurl_router *router, struct fixture *f)
     proxy.path = "/machine-proxy";
     CHECK(knurl_router_proxy(router, &proxy, &handle, NULL) == KNURL_OK);
     CHECK(knurl_route_set_auth(handle, machine, NULL) == KNURL_OK);
+    proxy.path = "/api-key-proxy";
+    CHECK(knurl_router_proxy(router, &proxy, &handle, NULL) == KNURL_OK);
+    CHECK(knurl_route_set_auth(handle, bearer, NULL) == KNURL_OK);
     memset(&oauth, 0, sizeof(oauth));
     oauth.issuer = f->issuer;
     oauth.ca_file = f->cert;
@@ -2009,6 +2062,8 @@ static void routes(knurl_router *router, struct fixture *f)
     plain_route(router, "/different-policy", email);
     plain_route(router, "/machine", machine);
     plain_route(router, "/machine-other", other);
+    plain_route(router, "/api-key", bearer);
+    plain_route(router, "/api-key-other", bearer_other);
     plain_route(router, "/oidc", issuer);
     plain_route(router, "/rotating-oidc", rotating);
     plain_route(router, "/external", external);
@@ -2025,6 +2080,8 @@ static void routes(knurl_router *router, struct fixture *f)
     knurl_auth_close(external_machine);
     knurl_auth_close(machine);
     knurl_auth_close(other);
+    knurl_auth_close(bearer);
+    knurl_auth_close(bearer_other);
     knurl_auth_close(slow);
     knurl_auth_close(issuer);
     knurl_auth_close(rotating);
@@ -2032,9 +2089,8 @@ static void routes(knurl_router *router, struct fixture *f)
     knurl_auth_close(ordered_api);
 }
 
-static void cli(const char *runner, const char *store, const char *operation,
-                const char *user, const char *value, const char *input,
-                char *output, size_t capacity, const char *users_id)
+static void cli(const char *runner, const char *store, const char *const *flags,
+                const char *input, char *output, size_t capacity)
 {
     int pipes[2], result[2], status;
     pid_t child;
@@ -2044,7 +2100,7 @@ static void cli(const char *runner, const char *store, const char *operation,
     child = fork();
     CHECK(child >= 0);
     if (child == 0) {
-        const char *arguments[10];
+        const char *arguments[16];
         size_t count = 0;
         close(pipes[1]);
         CHECK(dup2(pipes[0], STDIN_FILENO) >= 0);
@@ -2056,15 +2112,11 @@ static void cli(const char *runner, const char *store, const char *operation,
         arguments[count++] = runner;
         arguments[count++] = "-a";
         arguments[count++] = "auth";
-        arguments[count++] = operation;
+        arguments[count++] = "--store";
         arguments[count++] = store;
-        if (user != NULL)
-            arguments[count++] = user;
-        if (value != NULL)
-            arguments[count++] = value;
-        if (users_id != NULL) {
-            arguments[count++] = "--users-id";
-            arguments[count++] = users_id;
+        for (; *flags != NULL; ++flags) {
+            CHECK(count + 1 < sizeof(arguments) / sizeof(arguments[0]));
+            arguments[count++] = *flags;
         }
         arguments[count] = NULL;
         execv(runner, (char *const *)arguments);
@@ -2138,9 +2190,66 @@ static void stop_runner(void)
     CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 0);
 }
 
+static void runner_bearer_keys(struct fixture *f, const char *store,
+                               const char *runner)
+{
+    static const char *const issue[] = {"--key-issue", "--policy=machine",
+                                        "--key-id", "pipeline", NULL};
+    static const char *const rotate[] = {"-k", "pipeline", "-I",
+                                         "-p", "machine",  NULL};
+    static const char *const revoke[] = {"-R", "-p",       "machine",
+                                         "-k", "pipeline", NULL};
+    char key[KNURL_AUTH_BEARER_KEY_CAPACITY + 1], header[192], out[4096];
+    char accounts[1024], contents[8192];
+    FILE *file;
+    size_t length;
+    CHECK(exchange(f, 1, "GET", "/keys/status", NULL, NULL, out) == 401);
+    cli(runner, store, issue, NULL, key, sizeof(key));
+    CHECK(strlen(key) == KNURL_AUTH_BEARER_KEY_CAPACITY - 1);
+    snprintf(accounts, sizeof(accounts), "%s/accounts.json", store);
+    file = fopen(accounts, "rb");
+    CHECK(file != NULL);
+    length = fread(contents, 1, sizeof(contents) - 1, file);
+    CHECK(length > 0 && feof(file) && fclose(file) == 0);
+    contents[length] = 0;
+    CHECK(strstr(contents, key) == NULL &&
+          strstr(contents, key + strlen(key) - 64) == NULL);
+    snprintf(header, sizeof(header), "Authorization: Bearer %s\r\n", key);
+    CHECK(exchange(f, 1, "GET", "/keys/status", header, NULL, out) == 200 &&
+          strcmp(strstr(out, "\r\n\r\n") + 4, "bearer:pipeline") == 0);
+    cli(runner, store, rotate, NULL, key, sizeof(key));
+    CHECK(exchange(f, 1, "GET", "/keys/status", header, NULL, out) == 401);
+    snprintf(header, sizeof(header), "Authorization: Bearer %s\r\n", key);
+    CHECK(exchange(f, 1, "GET", "/keys/status", header, NULL, out) == 200);
+    cli(runner, store, revoke, NULL, NULL, 0);
+    CHECK(exchange(f, 1, "GET", "/keys/status", header, NULL, out) == 401);
+}
+
 static int runner_test(struct fixture *f, const char *work, const char *store,
                        const char *runner, const char *script)
 {
+    static const char *const init[] = {NULL};
+    static const char *const prune[] = {"--prune", NULL};
+    static const char *const set_password[] = {"-u", "alice", "-P", NULL};
+    static const char *const email[] = {"-u", "alice", "-e",
+                                        "alice@example.test", NULL};
+    static const char *const totp[] = {"-t", "--user=alice", NULL};
+    static const char *const staff_totp[] = {"--user-totp", "-u", "alice",
+                                             "--users-id=staff", NULL};
+    static const char *const partner_totp[] = {
+        "--user-totp", "-u", "alice", "--users-id", "partner", NULL};
+    static const char *const rotate_totp[] = {"-r",         "-u",    "alice",
+                                              "--users-id", "staff", NULL};
+    static const char *const client_issue[] = {
+        "--client-issue", "--policy", "machine", "--client", "pipeline", NULL};
+    static const char *const client_revoke[] = {
+        "--client-revoke", "-p", "machine", "-c", "pipeline", NULL};
+    static const char *const disable_staff[] = {
+        "--user-disable", "--user=alice", "--users-id", "staff", NULL};
+    static const char *const enable_staff[] = {"--user-enable", "--user=alice",
+                                               "--users-id", "staff", NULL};
+    static const char *const disable[] = {"--user-disable", "-u", "alice",
+                                          NULL};
     const char credential[] =
         "pipeline:a local test secret with plenty of characters";
     char out[4096], session[256], b64[128], auth[180], form[160];
@@ -2148,31 +2257,27 @@ static int runner_test(struct fixture *f, const char *work, const char *store,
     char staff[KNURL_AUTH_TOTP_URI_CAPACITY],
         partner[KNURL_AUTH_TOTP_URI_CAPACITY];
     unsigned short first_port, second_port;
-    cli(runner, store, "init", NULL, NULL, NULL, NULL, 0, NULL);
-    cli(runner, store, "prune", NULL, NULL, NULL, NULL, 0, NULL);
-    cli(runner, store, "user-password", "alice", NULL, password, NULL, 0, NULL);
-    cli(runner, store, "user-email", "alice", "alice@example.test", NULL, NULL,
-        0, NULL);
-    cli(runner, store, "user-totp", "alice", NULL, NULL, f->enrollment,
-        sizeof(f->enrollment), NULL);
-    cli(runner, store, "user-totp", "alice", NULL, NULL, staff, sizeof(staff),
-        "staff");
-    cli(runner, store, "user-totp", "alice", NULL, NULL, partner,
-        sizeof(partner), "partner");
+    cli(runner, store, init, NULL, NULL, 0);
+    cli(runner, store, prune, NULL, NULL, 0);
+    cli(runner, store, set_password, password, NULL, 0);
+    cli(runner, store, email, NULL, NULL, 0);
+    cli(runner, store, totp, NULL, f->enrollment, sizeof(f->enrollment));
+    cli(runner, store, staff_totp, NULL, staff, sizeof(staff));
+    cli(runner, store, partner_totp, NULL, partner, sizeof(partner));
     CHECK(strstr(staff, "Knurl:staff%2Falice") != NULL &&
           strstr(partner, "Knurl:partner%2Falice") != NULL);
-    cli(runner, store, "user-totp", "alice", "--rotate", NULL, out, sizeof(out),
-        "staff");
+    cli(runner, store, rotate_totp, NULL, out, sizeof(out));
     CHECK(strstr(out, "Knurl:staff%2Falice") != NULL &&
           strcmp(out, staff) != 0);
-    cli(runner, store, "client-issue", "machine", "pipeline", NULL,
-        f->client_secret, sizeof(f->client_secret), NULL);
+    cli(runner, store, client_issue, NULL, f->client_secret,
+        sizeof(f->client_secret));
     close(bound_socket(&f->tls));
     f->tls_client = SSL_CTX_new(TLS_client_method());
     CHECK(f->tls_client != NULL &&
           SSL_CTX_load_verify_locations(f->tls_client, f->cert, NULL) == 1);
     SSL_CTX_set_verify(f->tls_client, SSL_VERIFY_PEER, NULL);
     start_runner(f, work, runner, script);
+    runner_bearer_keys(f, store, runner);
     CHECK(exchange(f, 1, "GET", "/service", NULL, NULL, out) == 401);
     CHECK(EVP_EncodeBlock((unsigned char *)b64,
                           (const unsigned char *)credential,
@@ -2204,8 +2309,7 @@ static int runner_test(struct fixture *f, const char *work, const char *store,
     snprintf(auth, sizeof(auth), "Authorization: Basic %s\r\n", b64);
     CHECK(exchange(f, 1, "GET", "/machine", auth, NULL, out) == 200);
     CHECK(exchange(f, 1, "GET", "/machine-other", auth, NULL, out) == 401);
-    cli(runner, store, "client-revoke", "machine", "pipeline", NULL, NULL, 0,
-        NULL);
+    cli(runner, store, client_revoke, NULL, NULL, 0);
     CHECK(exchange(f, 1, "GET", "/machine", auth, NULL, out) == 401);
     first_port = f->tls;
     secondary_runner = runner_pid;
@@ -2224,10 +2328,10 @@ static int runner_test(struct fixture *f, const char *work, const char *store,
     stop_runner();
     start_runner(f, work, runner, script);
     CHECK(exchange(f, 1, "GET", "/app/settings", session, NULL, out) == 200);
-    cli(runner, store, "user-disable", "alice", NULL, NULL, NULL, 0, "staff");
+    cli(runner, store, disable_staff, NULL, NULL, 0);
     CHECK(exchange(f, 1, "GET", "/app/settings", session, NULL, out) == 200);
-    cli(runner, store, "user-enable", "alice", NULL, NULL, NULL, 0, "staff");
-    cli(runner, store, "user-disable", "alice", NULL, NULL, NULL, 0, NULL);
+    cli(runner, store, enable_staff, NULL, NULL, 0);
+    cli(runner, store, disable, NULL, NULL, 0);
     CHECK(exchange(f, 1, "GET", "/app/settings", session, NULL, out) == 401);
     CHECK(exchange(f, 1, "GET", "/issued", issued, NULL, out) == 401);
     stop_runner();

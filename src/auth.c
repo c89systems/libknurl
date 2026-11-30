@@ -144,11 +144,16 @@ knurl_status knurl_auth_new(const knurl_auth_config *config, knurl_auth **out,
           config->client_secret == NULL || strlen(config->client_secret) < 32 ||
           strlen(config->client_secret) > 512)) ||
         (config->method != KNURL_AUTH_SESSION &&
-         config->method != KNURL_AUTH_MACHINE) ||
+         config->method != KNURL_AUTH_MACHINE &&
+         config->method != KNURL_AUTH_BEARER) ||
+        (config->method == KNURL_AUTH_BEARER &&
+         (config->json == NULL || config->backend != NULL ||
+          config->users != NULL || config->factors != 0 ||
+          config->login != KNURL_AUTH_LOGIN_PASSWORD)) ||
         (config->session_check != NULL &&
          config->method != KNURL_AUTH_SESSION) ||
         (config->machine_check != NULL &&
-         config->method != KNURL_AUTH_MACHINE) ||
+         config->method == KNURL_AUTH_SESSION) ||
         config->login < KNURL_AUTH_LOGIN_PASSWORD ||
         config->login > KNURL_AUTH_LOGIN_EMAIL ||
         (config->factors != 0 &&
@@ -404,9 +409,10 @@ static knurl_status authorization(knurl_request *request,
 
 const char *knurl_auth_challenge(const knurl_auth *auth)
 {
-    if (auth->impl->config.method != KNURL_AUTH_MACHINE)
+    if (auth->impl->config.method == KNURL_AUTH_SESSION)
         return NULL;
-    if (auth->impl->issuer != NULL)
+    if (auth->impl->issuer != NULL ||
+        auth->impl->config.method == KNURL_AUTH_BEARER)
         return "Bearer realm=\"knurl\"";
     if (auth->impl->config.json != NULL || auth->impl->client_digest[0] != 0)
         return "Basic realm=\"knurl\"";
@@ -419,6 +425,8 @@ knurl_status knurl_auth_machine_verify(knurl_auth_exchange *x, knurl_auth *auth,
     char ID[129], digest[65];
     const char *secret;
     int ok;
+    if (auth->impl->config.method == KNURL_AUTH_BEARER)
+        return knurl_auth_json_verify_bearer(auth->impl->config.json, x, error);
     if (auth->impl->config.backend != NULL)
         return auth->impl->config.backend(KNURL_AUTH_MACHINE_VERIFY, x,
                                           auth->impl->config.userdata, error);
@@ -456,7 +464,7 @@ knurl_status knurl_auth_admit(knurl_request *request, knurl_request_plan *plan,
     job->auth = auth;
     job->request = request;
     job->admission = 1;
-    if (auth->impl->config.method == KNURL_AUTH_MACHINE)
+    if (auth->impl->config.method != KNURL_AUTH_SESSION)
         status = authorization(request, job);
     else
         status = knurl_auth_cookie(request, auth, job->cookie) ? KNURL_OK

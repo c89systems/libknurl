@@ -112,7 +112,7 @@ static void usage(FILE *out)
     fputs(
         "\nActions:\n"
         "  run [--] FILE [ARG]...  Run a Lua script with the given arguments.\n"
-        "  auth COMMAND [ARG]...   Manage authentication state. See -a auth "
+        "  auth [OPTION]...        Manage authentication state. See -a auth "
         "--help.\n"
         "  docs                    Print the Markdown reference.\n"
         "  source                  Print the bundled Lua module sources.\n"

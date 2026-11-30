@@ -14,13 +14,17 @@ typedef struct knurl_auth_json knurl_auth_json;
 
 /* Output buffer capacity for a NUL-terminated TOTP provisioning URI. */
 #define KNURL_AUTH_TOTP_URI_CAPACITY 640
+/* Output buffer capacity for an issued, NUL-terminated Bearer API key. */
+#define KNURL_AUTH_BEARER_KEY_CAPACITY 136
 
 /* Credential kind verified for a protected request. */
 typedef enum knurl_auth_method {
     /* Browser session cookie. */
     KNURL_AUTH_SESSION = 1,
     /* Machine credential or JWT bearer token. */
-    KNURL_AUTH_MACHINE
+    KNURL_AUTH_MACHINE,
+    /* Opaque Bearer API key managed by the native JSON store. */
+    KNURL_AUTH_BEARER
 } knurl_auth_method;
 
 /* Form used by a browser policy without an ordered factor workflow. */
@@ -275,7 +279,8 @@ typedef struct knurl_auth_config {
     /* Required policy identifier. Distinct browser policies use distinct
      * names so a session issued under one cannot satisfy another. */
     const char *name;
-    /* Use browser sessions or machine credentials to protect the route. */
+    /* Select browser sessions, machine credentials or opaque Bearer keys.
+     * Bearer policies require a JSON store. */
     knurl_auth_method method;
     /* Browser login form when factors is zero. */
     knurl_auth_login login;
@@ -313,7 +318,7 @@ typedef struct knurl_auth_config {
     knurl_auth_session_check_fn session_check;
     /* Borrowed context for session_check. */
     void *session_check_userdata;
-    /* Revalidate the account on machine admission after credential lookup.
+    /* Revalidate the identity on machine or Bearer admission after lookup.
      * Required for a machine workflow using a separate users backend. */
     knurl_auth_session_check_fn machine_check;
     /* Borrowed context for machine_check. */
@@ -397,13 +402,23 @@ KNURL_API knurl_status knurl_auth_json_admin(knurl_auth_json *,
                                              const char *users_id,
                                              const char *subject,
                                              const char *value, knurl_error *);
-/* Issue or rotate a machine credential within the named policy. */
+/* Issue or rotate a Basic credential within the named policy. */
 KNURL_API knurl_status knurl_auth_json_issue(knurl_auth_json *, const char *,
                                              const char *, char[65],
                                              knurl_error *);
-/* Revoke the named machine credential within the supplied policy. */
+/* Revoke the named Basic credential within the supplied policy. */
 KNURL_API knurl_status knurl_auth_json_revoke(knurl_auth_json *, const char *,
                                               const char *, knurl_error *);
+/* Issue or rotate a Bearer API key by policy and key ID. Writes the key
+ * to out only on success. The store persists a keyed digest. */
+KNURL_API knurl_status knurl_auth_json_issue_bearer(
+    knurl_auth_json *, const char *policy, const char *key_id,
+    char out[KNURL_AUTH_BEARER_KEY_CAPACITY], knurl_error *);
+/* Revoke a Bearer API key by policy and key ID. */
+KNURL_API knurl_status knurl_auth_json_revoke_bearer(knurl_auth_json *,
+                                                     const char *policy,
+                                                     const char *key_id,
+                                                     knurl_error *);
 /* Generate and store an encrypted TOTP enrollment and return its URI once.
  * Pass NULL for the native users backend ID. Nonzero rotate permits
  * replacing an existing enrollment. */
@@ -436,10 +451,10 @@ struct knurl_auth_json {
     knurl_status (*admin)(knurl_auth_json *self, knurl_auth_admin,
                           const char *users_id, const char *subject,
                           const char *value, knurl_error *);
-    /* Issue or rotate a credential and return the generated secret once. */
+    /* Issue or rotate a Basic credential and return its generated secret. */
     knurl_status (*issue)(knurl_auth_json *self, const char *policy,
                           const char *subject, char secret[65], knurl_error *);
-    /* Revoke the named machine credential within the supplied policy. */
+    /* Revoke the named Basic credential within the supplied policy. */
     knurl_status (*revoke)(knurl_auth_json *self, const char *policy,
                            const char *subject, knurl_error *);
     /* Store an encrypted enrollment and return its provisioning URI once. */
@@ -450,6 +465,14 @@ struct knurl_auth_json {
     /* Remove expired sessions, challenges and throttle records. */
     knurl_status (*prune)(knurl_auth_json *self, knurl_error *);
     struct knurl_auth_json_impl *impl;
+    /* Issue or rotate a Bearer API key and return it on success. */
+    knurl_status (*issue_bearer)(knurl_auth_json *self, const char *policy,
+                                 const char *key_id,
+                                 char out[KNURL_AUTH_BEARER_KEY_CAPACITY],
+                                 knurl_error *);
+    /* Revoke a Bearer API key by policy and key ID. */
+    knurl_status (*revoke_bearer)(knurl_auth_json *self, const char *policy,
+                                  const char *key_id, knurl_error *);
 };
 
 /* Client returned by knurl_oauth2_client_new(). Token retrieval may block. */

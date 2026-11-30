@@ -3,6 +3,7 @@
 #include <openssl/crypto.h>
 #include <stdio.h>
 #include <string.h>
+#include <strings.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -282,6 +283,47 @@ static char client_kind(const char *id)
         strspn(id + 8, "0123456789abcdef") == 32)
         return id[6];
     return 'c';
+}
+
+/* A key carries a stable, keyed lookup ID and a fresh random secret. */
+static const char bearer_prefix[] = "knurl_";
+static const char hex_digits[] = "0123456789abcdef";
+
+knurl_status knurl_auth_json_verify_bearer(knurl_auth_json *json,
+                                           knurl_auth_exchange *x,
+                                           knurl_error *error)
+{
+    struct auth_transaction tx;
+    struct auth_record record;
+    char selector[65], path[67], digest[65];
+    const char *token;
+    knurl_status status;
+    if (strncasecmp(x->secret, "Bearer ", 7) != 0)
+        return KNURL_EOF;
+    token = x->secret + 7;
+    token += strspn(token, " ");
+    if (strlen(token) != KNURL_AUTH_BEARER_KEY_CAPACITY - 1 ||
+        strncmp(token, bearer_prefix, sizeof(bearer_prefix) - 1) != 0)
+        return KNURL_EOF;
+    token += sizeof(bearer_prefix) - 1;
+    if (strspn(token, hex_digits) != 64 || token[64] != '.' ||
+        strspn(token + 65, hex_digits) != 64)
+        return KNURL_EOF;
+    memcpy(selector, token, 64);
+    selector[64] = 0;
+    if (!knurl_auth_digest(json->impl->key, x->policy, selector, token + 65,
+                           digest))
+        return failed(error);
+    record_path(path, 'b', selector);
+    status = knurl_auth_json_begin(json, 0, &tx, error);
+    if (status == KNURL_OK)
+        status = knurl_auth_json_read(&tx, path, &record, error);
+    if (status == KNURL_OK && (CRYPTO_memcmp(record.secret, digest, 64) != 0 ||
+                               strcmp(record.policy, x->policy) != 0))
+        status = KNURL_EOF;
+    if (status == KNURL_OK)
+        memcpy(x->identity.subject, record.subject, sizeof(record.subject));
+    return knurl_auth_json_end(&tx, status, error);
 }
 
 static knurl_status machine(struct auth_transaction *tx, knurl_auth_exchange *x,
@@ -675,11 +717,24 @@ knurl_status knurl_auth_json_admin(knurl_auth_json *json, knurl_auth_admin op,
     return status;
 }
 
+static knurl_status save_credential(knurl_auth_json *json, const char *path,
+                                    const struct auth_record *record,
+                                    knurl_error *error)
+{
+    struct auth_transaction tx;
+    knurl_status status = knurl_auth_json_begin(json, 1, &tx, error);
+    if (status == KNURL_OK)
+        status = knurl_auth_json_write(&tx, path, record, error);
+    status = knurl_auth_json_end(&tx, status, error);
+    if (status == KNURL_OK)
+        knurl_error_clear(error);
+    return status;
+}
+
 knurl_status knurl_auth_json_issue(knurl_auth_json *json, const char *policy,
                                    const char *subject, char out[65],
                                    knurl_error *error)
 {
-    struct auth_transaction tx;
     struct auth_record record;
     char path[67];
     knurl_status status;
@@ -700,36 +755,86 @@ knurl_status knurl_auth_json_issue(knurl_auth_json *json, const char *policy,
     }
     snprintf(record.subject, sizeof(record.subject), "%s", subject);
     snprintf(record.policy, sizeof(record.policy), "%s", policy);
-    status = knurl_auth_json_begin(json, 1, &tx, error);
-    if (status == KNURL_OK)
-        status = knurl_auth_json_write(&tx, path, &record, error);
-    status = knurl_auth_json_end(&tx, status, error);
-    if (status == KNURL_OK)
-        knurl_error_clear(error);
-    else
+    status = save_credential(json, path, &record, error);
+    if (status != KNURL_OK)
         OPENSSL_cleanse(out, 65);
     return status;
 }
 
-knurl_status knurl_auth_json_revoke(knurl_auth_json *json, const char *policy,
-                                    const char *subject, knurl_error *error)
+static knurl_status revoke_credential(knurl_auth_json *json, const char *path,
+                                      knurl_error *error)
 {
     struct auth_transaction tx;
-    char path[67];
-    knurl_status status;
-    if (json == NULL || !knurl_auth_policy_name(policy) ||
-        !knurl_auth_name(subject))
-        return knurl_fail(error, KNURL_INVALID, "auth_revoke",
-                          "store, policy and client identifier are required");
-    if (!subject_path(path, client_kind(subject), policy, subject))
-        return failed(error);
-    status = knurl_auth_json_begin(json, 1, &tx, error);
+    knurl_status status = knurl_auth_json_begin(json, 1, &tx, error);
     if (status == KNURL_OK)
         status = knurl_auth_json_delete(&tx, path, error);
     status = knurl_auth_json_end(&tx, status, error);
     if (status == KNURL_OK)
         knurl_error_clear(error);
     return status;
+}
+
+knurl_status knurl_auth_json_revoke(knurl_auth_json *json, const char *policy,
+                                    const char *subject, knurl_error *error)
+{
+    char path[67];
+    if (json == NULL || !knurl_auth_policy_name(policy) ||
+        !knurl_auth_name(subject))
+        return knurl_fail(error, KNURL_INVALID, "auth_revoke",
+                          "store, policy and client identifier are required");
+    if (!subject_path(path, client_kind(subject), policy, subject))
+        return failed(error);
+    return revoke_credential(json, path, error);
+}
+
+knurl_status knurl_auth_json_issue_bearer(
+    knurl_auth_json *json, const char *policy, const char *key_id,
+    char out[KNURL_AUTH_BEARER_KEY_CAPACITY], knurl_error *error)
+{
+    struct auth_record record;
+    knurl_status status;
+    char selector[65], path[67], secret[65];
+    if (out != NULL)
+        out[0] = 0;
+    if (json == NULL || !knurl_auth_policy_name(policy) ||
+        !knurl_auth_name(key_id) || out == NULL)
+        return knurl_fail(error, KNURL_INVALID, "auth_issue_bearer",
+                          "store, policy, key ID and output are required");
+    memset(&record, 0, sizeof(record));
+    if (!knurl_auth_digest(json->impl->key, "bearer-key", policy, key_id,
+                           selector) ||
+        !knurl_auth_random_hex(secret, 32) ||
+        !knurl_auth_digest(json->impl->key, policy, selector, secret,
+                           record.secret)) {
+        status = failed(error);
+    } else {
+        record_path(path, 'b', selector);
+        snprintf(record.subject, sizeof(record.subject), "%s", key_id);
+        snprintf(record.policy, sizeof(record.policy), "%s", policy);
+        status = save_credential(json, path, &record, error);
+        if (status == KNURL_OK)
+            snprintf(out, KNURL_AUTH_BEARER_KEY_CAPACITY, "%s%s.%s",
+                     bearer_prefix, selector, secret);
+    }
+    OPENSSL_cleanse(secret, sizeof(secret));
+    return status;
+}
+
+knurl_status knurl_auth_json_revoke_bearer(knurl_auth_json *json,
+                                           const char *policy,
+                                           const char *key_id,
+                                           knurl_error *error)
+{
+    char selector[65], path[67];
+    if (json == NULL || !knurl_auth_policy_name(policy) ||
+        !knurl_auth_name(key_id))
+        return knurl_fail(error, KNURL_INVALID, "auth_revoke_bearer",
+                          "store, policy and key ID are required");
+    if (!knurl_auth_digest(json->impl->key, "bearer-key", policy, key_id,
+                           selector))
+        return failed(error);
+    record_path(path, 'b', selector);
+    return revoke_credential(json, path, error);
 }
 
 static void enrollment_uri(const char *users_id, const char *subject,
