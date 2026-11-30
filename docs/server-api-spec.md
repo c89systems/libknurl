@@ -1,14 +1,15 @@
-# libknurl extraction contract
+# libknurl server API contract
 
 This is the complete product contract. Feature guides describe the implementation;
 they cannot enlarge this contract or establish compatibility.
 
-Product decision, 2026-11-15: only the C library and C SDK ship. The standalone
-executable and Lua binding are archived until Luthrum is ready. This document
-defines the active C product. The
+The release ships the C SDK, standalone `knurl` runner and buildable source
+archive. This document defines the C API and server behavior. The
+[runner manual](knurl.md) defines the CLI and Lua application surface. The
+[loadable Lua module](lua-config.md) is available from source. The
 [historical contract](https://github.com/c89systems/libknurl/blob/trunk/archive/pre-luthrum/docs/server-api-spec.md)
-preserves the former Lua requirements; [runtime direction](runtime-direction.md)
-governs their deferral.
+preserves the former Lua runtime requirements. [Runtime direction](runtime-direction.md)
+describes the current callback model and future runtime integration.
 
 ## Purpose and boundary
 
@@ -40,7 +41,8 @@ extensions below also extend this baseline. Other extraction behavior retains
 its baseline.
 
 Vectis retains its app/service graph, outer supervision, business handlers,
-credentials/sessions, application admission/proxy decisions, metrics aggregation,
+application-specific credential providers and session policies, application
+admission and proxy decisions, metrics aggregation,
 packed-asset lookup, Lockd/Pouch/durable-storage clients, XDG path selection,
 DSV/MCP adapters and outbound HTTP/REST/WebDAV/SSH clients. libknurl exposes
 callbacks/providers for these integrations; it never imports their private types.
@@ -70,11 +72,14 @@ baseline consumers; authorized additions have their own contracts and tests.
 | Policy/logging | Trusted-proxy resolution, admission, shared autoblock status/event/window/capacity rules and named events; request/lifecycle/transport observations. Borrow public pslog root/access loggers, preserve derived sub=http, enable/disable, category/status levels and independent file access logs. File logs default to 10 MiB per file and three total files, preserving whole records; size/count/disable are configurable. File write/rotation errors, including ENOSPC, report an error and drop that record while HTTP continues; later records retry. Host metrics and policy decisions stay external. |
 | Host/backend integration | Parent/worker/key-manager/ACME start/ready/stopping/stopped/exit/error notifications, process context, control FD/readiness and parent timers; request start/close and TLS-state observations. Supply only the loop/watch/timer/defer/wake operations needed by these consumers. An opt-in Kore request accessor preserves vectis_request_kore(). |
 | Native tasks | Bounded post-fork HTTP-worker pools, native work, owner-loop calls, cooperative cancellation/deadlines and retirement acknowledgment; suspend/resume ordinary router callbacks without occupying the HTTP event loop. No arbitrary runtime closure offloading or general standalone job scheduler. |
+| Native authentication | Route and group policies for browser sessions, password, email code, TOTP and machine credentials. Native workers verify credentials, run ordered factor workflows and acquire OAuth2 tokens for outgoing proxies. Applications can supply account and session backends. See [Authentication](auth.md). |
 
 ## C receivers
 
-Library-owned handles expose receiver methods. Obtain a handle through its
-constructor or borrowed accessor, then pass that handle as the first argument.
+Public C operations have a free-function form. Receiver shells group the
+operations for caller-created handles and library-provided objects that
+callers operate on directly. Obtain the handle through its constructor,
+accessor or callback, then pass it as the first argument.
 For example, `server->preflight(server, &error)` probes startup resources and
 `server->router(server)` borrows its router. Register routes with
 `router->route(router, &route, NULL, &error)`.
@@ -82,7 +87,9 @@ For example, `server->preflight(server, &error)` probes startup resources and
 Server, router, group, route, request, body, reply, response, source, channel,
 WebSocket, loop, watch, timer, waker, asset, asset-provider, storage-provider,
 storage-operation, storage-resource, XML, MMDB, ACL and task/pool handles expose
-their own operations.
+their own operations. Auth policies, JSON auth stores and OAuth2 clients also
+have receivers. Proxy hooks supply borrowed inbound, outbound, final response
+and local response receivers for the duration of the callback.
 Cross-surface registrations belong to the receiving router or group. Mapped
 codecs belong to the source, request or reply they consume. Factories and
 stateless configuration, numeric and serialization helpers are module functions.
@@ -138,9 +145,9 @@ Preserve buffered external-record support and callback-writer input restrictions
 No encode/reparse workaround, private userdata cast, parallel route engine or
 speculative dependency extension. libxml2 owns XML parsing; pslog owns logging.
 
-The C library neither embeds a Lua VM nor supplies a runtime binding. Future
-Luthrum integration requires a separate execution/ownership contract before any
-archived sources are restored. Application supervision stays downstream.
+The optional Lua module owns VM access and uses the C API for execution
+handoff. Future Luthrum integration requires its own execution and ownership
+contract. Application supervision stays downstream.
 
 ## Authorized operational additions
 
@@ -190,9 +197,10 @@ static/shared installed SDKs and relocated consumers for x86_64-linux-gnu,
 x86_64-linux-musl, aarch64-linux-gnu, aarch64-linux-musl, armhf-linux-gnu,
 armhf-linux-musl and arm64-apple-darwin. Default selected-target builds use
 build/debug or build/release; others use build/<target>/<configuration>.
-Ship the seven C SDK archives and their final checksum inventory; no Lua or
-standalone-server packages. Complete required final artifact checks before
-release; no push or release is authorized by this contract. HTTP/2/3 listeners,
+Ship the seven C SDK archives, three standalone runner archives and one
+buildable source archive in the [final checksum inventory](https://github.com/c89systems/libknurl/blob/trunk/docs/releasing.md).
+Build the loadable Lua module from source. Complete required final artifact
+checks before release. HTTP/2/3 listeners,
 Windows, Kore's
 standalone CLI/optional language/database modules and new application services
 are outside this extraction.

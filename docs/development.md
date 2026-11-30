@@ -36,6 +36,9 @@ make build                 # Compile the selected x86_64-linux-gnu target in bui
 make build-all             # Compile the full seven-target matrix, serially.
 make sdk-package           # Stage the selected Core SDK binary rehearsal under build/.
 make sdk-verify            # Inspect that archive and build its relocated consumers.
+make runner-package TARGET=x86_64-linux-musl CONFIG=release
+make source-package        # Stage and verify the versioned source archive.
+make source-smoke          # Rebuild the runner from the extracted archive.
 make build-all CONFIG=release
 make test                  # Run checks for the selected toolchain target.
 make memcheck              # Native GNU C Valgrind gate, reusing ordinary binaries.
@@ -82,8 +85,10 @@ that target. The default is `x86_64-linux-gnu`, using `build/debug` and
 There is no host-based product selection. [Editor setup](editors.md) describes
 how ordinary builds supply clangd's C compilation database.
 
-The active product is the C library and SDK. Executable/Lua sources and their old
-build integration are archived pending Luthrum; see [runtime direction](runtime-direction.md).
+The C library builds by default. Set `LUA_CONFIG=ON` to build the loadable Lua
+module or `KNURL_BINARY=ON` on a runner target to build the standalone
+`knurl` executable. The active binding uses Lua 5.5.1.
+[Runtime direction](runtime-direction.md)
 
 The [Core SDK archive](sdk.md) has its own selected-target binary rehearsal and
 final-byte/consumer verification. It ships public library payload and metadata;

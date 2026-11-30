@@ -29,12 +29,15 @@ providers. libknurl owns HTTP transport and the reusable server mechanisms.
   access logging, and transport/lifecycle observations.
 - Per-route and group [IP/DNS/country ACLs](acl.md), including proxy handlers,
   startup-only or background DNS refresh and configurable forwarding trust.
+- Native browser and machine authentication, with an optional private JSON
+  store, app-provided backends and OAuth2 credentials for upstream proxies.
+  [Authentication](auth.md)
 
 ## C interfaces
 
-The C API uses opaque handles, configuration values, explicit ownership and
-returned errors. Route handlers construct staged replies; the server handles
-framing, source execution and delivery. Public channels and loop operations
+The C API offers exported functions and receiver methods with the same
+ownership and error contracts. Route handlers construct staged replies.
+The server handles framing, source execution and delivery. Public channels and loop operations
 support direct I/O integrations, with an explicit [Kore](https://kore.io/)
 backend escape hatch.
 Public headers support C89 and C++ consumers; library and backend code use
@@ -43,8 +46,8 @@ The standalone [MMDB country reader](mmdb.md) provides free functions and receiv
 methods without starting a server. Its C89 implementation reads bounded file
 blocks through a lazy cache with a configurable total reader heap limit.
 
-The executable and Lua binding are archived pending Luthrum. They are not current
-products or dependencies; see [runtime direction](runtime-direction.md).
+The standalone [`knurl` runner](knurl.md) and optional [loadable Lua module](lua-config.md)
+combine native routes with inline Lua handlers. [Runtime direction](runtime-direction.md)
 
 ## Application integration
 

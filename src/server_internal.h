@@ -4,6 +4,7 @@
 #include "internal.h"
 #include <knurl/server.h>
 #include <knurl/router.h>
+#include <knurl/upload.h>
 #include <signal.h>
 
 /* Reserve chunk framing storage and leave at least one payload byte. */
@@ -17,6 +18,7 @@ struct knurl_logging;
 struct knurl_server_impl {
     knurl_server receiver;
     knurl_server_config config;
+    knurl_blocking_pool_config blocking_pool;
     knurl_timeout_config requested_timeouts;
     size_t requested_worker_count;
     knurl_router *router;
@@ -30,6 +32,8 @@ struct knurl_server_impl {
     knurl_autoblock_notifications_config autoblock_notifications;
     int autoblock_notifying;
     struct knurl_logging *logging;
+    knurl_log_fn log_callback;
+    void *log_userdata;
     volatile sig_atomic_t notify_fd;
     volatile sig_atomic_t stop_requested;
     volatile sig_atomic_t terminating_signal;

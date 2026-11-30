@@ -28,6 +28,7 @@ also require `ssh-keygen`; their temporary keys and refs stay under `build/`.
 | Native plain | Full GNU/musl C suites and relocated installed consumers. Release test assertions remain enabled. |
 | Native memory | Selected Core codec, source, storage, WebDAV, proxy and traversal cases, through Valgrind. Invalid memory/uninitialized uses and definite/indirect leaks fail. Logs are per process; no blanket suppressions. |
 | ARM QEMU | Core HTTP/count/MIME smoke, XML and Kore JSON worker-stack regressions. No full runtime suite, Valgrind or fuzzing. |
+| Standalone runner | Inspect extracted Linux and Darwin packages. Run the x86_64 package natively and the AArch64 package under QEMU, including application lifecycle, outbound transfers and GeoIP-backed ACLs. Apple Silicon runs the Darwin package's runtime smoke. |
 | Native fuzz | Owned proxy HTTP/chunk framing, WebSocket handshake/frame, route/range/ETag parsers. Instrumented C89 sources reuse the installed GNU Release SDK for support code. Seed replay, coverage-map presence, nonzero executions and zero saved crashes/hangs are required. |
 
 `make verify-all` builds each selected configuration once through `build-all`,
@@ -70,13 +71,15 @@ library retains its worker-death recovery requirement.
 
 ## Hosted macOS diagnostics
 
-[The macOS workflow](../.github/workflows/macos.yml) runs on branch pushes and
-manual dispatch. It uses the standard ARM64 `macos-15` runner and serial Debug
-and Release jobs. Each job builds the C library with the selected Apple toolchain
-and runs the complete native CTest suite, including SDK privacy/relocation
-and installed-consumer checks. Homebrew supplies host tools, including Bash 4.4+
-and GNU archive utilities; target dependencies use the ordinary checksum-pinned
-SDK acquisition. The workflow records the tested commit in its toolchain step.
+[The macOS workflow](../.github/workflows/macos.yml) runs by manual dispatch on
+an existing remote ref. It uses the standard ARM64 `macos-15` runner and serial
+Debug and Release jobs. Each job builds the C library and standalone runner
+with the selected Apple toolchain. Native CTest covers the runner CLI,
+the relocated runner and SDK packages, and installed SDK consumers.
+Homebrew supplies host tools,
+including Bash 4.4+ and GNU archive utilities; target dependencies use the
+ordinary checksum-pinned SDK acquisition. The workflow records the tested commit
+in its toolchain step.
 
 These runs provide native macOS diagnostics. Local osxcross verification remains
 the Darwin release-artifact gate; hosted runs do not publish release products.

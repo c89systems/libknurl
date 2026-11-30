@@ -12,6 +12,9 @@ set(knurl_public_docs
   docs/input.md
   docs/mmdb.md
   docs/logging.md
+  docs/lua-config.md
+  docs/knurl.md
+  docs/auth.md
   docs/tasks.md
   docs/runtime-direction.md
   docs/openapi.md

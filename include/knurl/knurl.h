@@ -1,11 +1,12 @@
 #ifndef KNURL_KNURL_H
 #define KNURL_KNURL_H
 
-/** @file knurl.h Umbrella for the dependency-neutral public Core API;
+/* Umbrella for the dependency-neutral public Core API;
  * lonejson.h, pslog.h and kore.h are opt-in adapters.
  */
 
 #include <knurl/common.h>
+#include <knurl/auth.h>
 #include <knurl/input.h>
 #include <knurl/mmdb.h>
 #include <knurl/acl.h>
@@ -13,6 +14,8 @@
 #include <knurl/io.h>
 #include <knurl/reply.h>
 #include <knurl/server.h>
+#include <knurl/log.h>
+#include <knurl/lua_source.h>
 #include <knurl/router.h>
 #include <knurl/openapi.h>
 #include <knurl/request.h>

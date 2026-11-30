@@ -8,6 +8,8 @@
 #include "server_internal.h"
 struct knurl_proxy_ws;
 struct proxy_exchange;
+void knurl_proxy_oauth2_response(knurl_request *, knurl_oauth2_client *,
+                                 unsigned, const knurl_proxy_headers *);
 struct knurl_proxy_worker {
     knurl_proxy_transport *transport;
     struct proxy_exchange *exchanges;
@@ -32,7 +34,7 @@ struct proxy_exchange {
     struct knurl_proxy_ws *ws;
     knurl_proxy_http_upstream upstream;
     knurl_proxy_upload_buffer upload;
-    knurl_proxy_local_response local;
+    struct knurl_proxy_local_response_impl local;
     struct curl_slist *request_headers;
     struct proxy_interim *interims;
     struct proxy_interim *interim_tail;

@@ -18,13 +18,12 @@ normalized. Static archives and Linux shared libraries omit debug sections;
 Darwin debug-map object names are relative at link time; the packager does not
 post-mutate installed dylibs.
 
-libknurl 0.2.0 retains shared-library ABI 0 under the project's release policy.
-Rebuild consumers against the current public headers and matching dependency
-SDKs. Linux uses SONAME `libknurl.so.0`; Darwin uses install name
-`@rpath/libknurl.0.dylib` and compatibility/current versions `0.0.0`.
-Those Mach-O versions track ABI
-independently of the repository's release or development version. Package
-verification checks the installed library metadata.
+libknurl uses shared-library ABI 0. Build consumers against the public
+headers and dependency SDKs for the selected release. Linux uses SONAME
+`libknurl.so.0`. Darwin uses install name `@rpath/libknurl.0.dylib` and
+compatibility and current versions of `0.0.0`. Those Mach-O versions track
+ABI independently of the product version. Package verification checks the
+installed library metadata.
 
 Dependency SDKs are external: cpkt 0.8.0, LoneJSON 0.50.0 and pslog 0.13.0. The
 selected SDK hashes and linked cpkt component versions appear in `DEPENDENCIES`.
@@ -37,6 +36,13 @@ pkg-config metadata declares that closure so selected-target linking resolves it
 without relying on host libraries. The C product does not link a Lua runtime or
 acquire Lua provider sources or a libpid0 SDK. The external cpkt SDK may carry
 additional unused components. See [runtime direction](runtime-direction.md).
+
+`<knurl/lua_source.h>` exposes the Knurl-owned Lua files as immutable source
+views through `knurl_lua_source_count()` and `knurl_lua_source_at(index)`.
+The zero-based records contain a module-relative path and the exact bytes.
+The bytes need no Lua runtime and remain valid while the library is loaded.
+Embedded applications obtain dependency facades from their respective upstream
+packages. The SDK carries the [runner manual](knurl.md) as a Markdown file.
 
 `make sdk-verify TARGET=<target> CONFIG=<configuration>` reads the existing
 archive, checks its checksum/inventory, metadata, licenses, architecture, ABI
@@ -63,4 +69,5 @@ mode, so nested archive metadata neither discloses host IDs nor changes on repac
 These commands do not create a release, tag, upload or complete multi-product
 release inventory. [Release preparation](https://github.com/c89systems/libknurl/blob/trunk/docs/releasing.md) defines that inventory
 and the default-branch, signing, clean-build and final-artifact gates. A selected-
-target binary inventory cannot stand in for the seven-target release CHECKSUMS.
+target binary inventory covers one C SDK. The release CHECKSUMS covers the
+seven C SDKs, three standalone runner packages and the buildable source archive.

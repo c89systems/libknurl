@@ -1,10 +1,13 @@
 CMAKE ?= cmake
 CTEST ?= ctest
 CONFIG ?= debug
+LUA_CONFIG ?= OFF
+KNURL_BINARY ?= OFF
 JOBS ?= 1
 DEFAULT_TARGET := x86_64-linux-gnu
 TARGET ?= $(DEFAULT_TARGET)
 SUPPORTED_TARGETS := $(shell bash scripts/lifecycle/cpkt-toolchains.sh targets)
+RUNNER_TARGETS := $(shell cat cmake/RunnerTargets.txt)
 BUILD_TYPE_debug := Debug
 BUILD_TYPE_release := Release
 ifeq ($(BUILD_TYPE_$(CONFIG)),)
@@ -30,10 +33,16 @@ ifeq ($(filter $(TARGET),aarch64-linux-gnu aarch64-linux-musl armhf-linux-gnu ar
 $(error QEMU smoke requires one of the four ARM Linux TARGET values)
 endif
 endif
+ifneq ($(filter runner-package,$(MAKECMDGOALS)),)
+ifeq ($(filter $(TARGET),$(RUNNER_TARGETS)),)
+$(error runner-package requires TARGET from: $(RUNNER_TARGETS))
+endif
+endif
 
-.PHONY: help deps deps-all toolchain toolchains configure build build-all sdk-package sdk-verify prepare-kore test install format format-check update-kore clean
+.PHONY: help deps deps-all toolchain toolchains configure build build-all sdk-package sdk-verify runner-package prepare-kore test install format format-check update-kore clean
 .NOTPARALLEL:
 .PHONY: memcheck qemu-smoke fuzz-toolchain fuzz-build fuzz-smoke fuzz verify-all prerelease release-check release-local
+.PHONY: source-package source-smoke
 
 help:
 	@printf '%s\n' \
@@ -41,6 +50,9 @@ help:
 	  'make build-all             Compile all seven lifecycle/cpkt targets, serially.' \
 	  'make sdk-package           Stage the selected-target Core SDK binary rehearsal.' \
 	  'make sdk-verify            Verify that archive and its relocated example consumers.' \
+	  'make runner-package       Build and verify the selected standalone knurl tarball.' \
+	  'make source-package       Stage and verify the versioned source tarball.' \
+	  'make source-smoke         Reconstruct and test the runner from the source tarball.' \
 	  'make test                  Build, then run registered CTest checks.' \
 	  'make memcheck              Valgrind C library checks; reuses the selected GNU build.' \
 	  'make qemu-smoke            Basic C/HTTP checks for an ARM Linux TARGET; no fuzzing.' \
@@ -60,10 +72,12 @@ help:
 	  'make update-kore KORE_REVISION=<full-sha>  Import a pristine upstream revision.' \
 	  'make clean                 Remove build/, dist/ and local .cache/.' \
 	  'Options: TARGET=<SDK target> CONFIG=debug|release JOBS=1 PREFIX=<owned path>.' \
+	  '  LUA_CONFIG=ON adds the Lua module and its tests.' \
+	  '  KNURL_BINARY=ON adds the knurl executable and its tests.' \
 	  'Default selected target builds in build/debug or build/release; other targets use build/<target>/<config>.'
 
 deps:
-	bash scripts/deps.sh '$(TARGET)'
+	bash scripts/deps.sh '$(TARGET)' $(if $(filter-out OFF off FALSE false NO no 0,$(LUA_CONFIG) $(KNURL_BINARY)),lua)
 
 toolchain:
 	bash scripts/lifecycle/cpkt-toolchains.sh ensure '$(TARGET)'
@@ -75,10 +89,13 @@ deps-all:
 	@for target in $(SUPPORTED_TARGETS); do $(MAKE) --no-print-directory deps TARGET="$$target" || exit $$?; done
 
 build-all:
-	@for target in $(SUPPORTED_TARGETS); do $(MAKE) --no-print-directory build TARGET="$$target" || exit $$?; done
+	@for target in $(SUPPORTED_TARGETS); do \
+	  case ' $(RUNNER_TARGETS) ' in *" $$target "*) runner=ON ;; *) runner=OFF ;; esac; \
+	  $(MAKE) --no-print-directory build TARGET="$$target" KNURL_BINARY="$$runner" || exit $$?; \
+	done
 
 configure: deps
-	"$(CMAKE)" -S . -B '$(BUILD_DIR)' -G Ninja -DCMAKE_BUILD_TYPE='$(BUILD_TYPE_$(CONFIG))' -DBUILD_TESTING=ON -DCMAKE_TOOLCHAIN_FILE='$(TOOLCHAIN)' -DKNURL_TARGET='$(TARGET)' '$(VERSION_ARG)'
+	"$(CMAKE)" -S . -B '$(BUILD_DIR)' -G Ninja -DCMAKE_BUILD_TYPE='$(BUILD_TYPE_$(CONFIG))' -DBUILD_TESTING=ON -DCMAKE_TOOLCHAIN_FILE='$(TOOLCHAIN)' -DKNURL_TARGET='$(TARGET)' -DKNURL_BUILD_LUA='$(LUA_CONFIG)' -DKNURL_BUILD_BINARY='$(KNURL_BINARY)' '$(VERSION_ARG)'
 
 build: configure
 	"$(CMAKE)" --build '$(BUILD_DIR)' --parallel '$(JOBS)'
@@ -127,6 +144,16 @@ sdk-package: build
 sdk-verify:
 	"$(CMAKE)" '-DBUILD_DIR=$(CURDIR)/$(BUILD_DIR)' -P cmake/VerifySDK.cmake
 
+source-package:
+	"$(CMAKE)" '$(VERSION_ARG)' -P cmake/SourcePackage.cmake
+
+source-smoke: source-package
+	"$(CMAKE)" '$(VERSION_ARG)' '-DJOBS=$(JOBS)' -P cmake/SourceSmoke.cmake
+
+runner-package: override KNURL_BINARY = ON
+runner-package: build
+	"$(CMAKE)" '-DBUILD_DIR=$(CURDIR)/$(BUILD_DIR)' -P binary/Package.cmake
+
 prepare-kore:
 	"$(CMAKE)" -S cmake/source -B build/source -DKNURL_ROOT='$(CURDIR)'
 	"$(CMAKE)" --build build/source --target kore-source --parallel '$(JOBS)'
@@ -139,10 +166,10 @@ install: build
 	"$(CMAKE)" --install '$(BUILD_DIR)' --prefix '$(PREFIX)'
 
 format:
-	clang-format -i include/knurl/*.h src/*.c src/*.h examples/*.c tests/*.c tests/*.h tests/*.cpp tests/fuzz/*.c
+	clang-format -i include/knurl/*.h src/*.c src/*.h lua/*.c lua/*.h binary/*.c examples/*.c tests/*.c tests/*.h tests/*.cpp tests/fuzz/*.c tests/lua/*.c
 
 format-check:
-	clang-format --dry-run --Werror include/knurl/*.h src/*.c src/*.h examples/*.c tests/*.c tests/*.h tests/*.cpp tests/fuzz/*.c
+	clang-format --dry-run --Werror include/knurl/*.h src/*.c src/*.h lua/*.c lua/*.h binary/*.c examples/*.c tests/*.c tests/*.h tests/*.cpp tests/fuzz/*.c tests/lua/*.c
 
 update-kore:
 	bash scripts/update-kore.sh '$(KORE_REVISION)'

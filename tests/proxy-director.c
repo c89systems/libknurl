@@ -92,7 +92,7 @@ static void check_change(void)
     knurl_proxy_route_data route;
     knurl_proxy_headers inbound;
     knurl_proxy_headers sanitized;
-    knurl_proxy_outbound out;
+    struct knurl_proxy_outbound_impl out;
     knurl_error error;
     char *target;
     char *authority;
@@ -138,7 +138,7 @@ static void check_invalid(void)
     knurl_proxy_route_data route;
     knurl_proxy_headers inbound;
     knurl_proxy_headers sanitized;
-    knurl_proxy_outbound out;
+    struct knurl_proxy_outbound_impl out;
     knurl_error error;
     char *target;
     char *authority;

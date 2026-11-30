@@ -4,11 +4,18 @@
 #include "router_internal.h"
 #include <knurl/request.h>
 #include <knurl/dispatch.h>
+#include <knurl/auth.h>
+#include <knurl/proxy.h>
+#include <stdint.h>
+
+enum { KNURL_HOOK_NONE, KNURL_HOOK_ADMISSION, KNURL_HOOK_AFTER };
+#define KNURL_AFTER_HOOK_COUNT 3
 
 struct knurl_request_impl {
     knurl_request receiver;
     void *codec_data;
     void (*codec_cleanup)(void *);
+    knurl_status (*on_body_admitted)(knurl_request *, knurl_error *);
     knurl_server *server;
     void *native;
     void *userdata;
@@ -62,6 +69,23 @@ struct knurl_request_impl {
     int in_headers;
     unsigned int route_phase;
     int route_pending;
+    int blocking_job_pending;
+    struct knurl_auth_job *auth_job;
+    knurl_auth_identity auth_identity;
+    int auth_pending_headers, expect_continue;
+    int hook_admission_complete;
+    int hook_invoking;
+    int proxy_admission_invoked;
+    char *proxy_authorization;
+    uint64_t proxy_token_generation;
+    knurl_status proxy_token_failure;
+    unsigned int hook_stage, hook_before, hook_after;
+    void (*hook_cancel)(void *);
+    void *hook_userdata;
+    knurl_proxy_rewrite_fn proxy_rewrite;
+    void (*proxy_rewrite_release)(void *);
+    void *proxy_rewrite_data;
+    struct proxy_exchange *proxy_exchange;
 };
 
 knurl_bytes knurl_view(const char *text);
@@ -69,6 +93,8 @@ knurl_status knurl_request_path_decode(const char *, knurl_bytes *,
                                        knurl_error *);
 knurl_status knurl_request_decode(knurl_request *request, knurl_error *error);
 void knurl_request_cleanup(knurl_request *request);
+void knurl_request_stop_input(knurl_request *, knurl_status);
+void knurl_request_log_handler_error(knurl_request *, const knurl_error *);
 knurl_status knurl_router_select(knurl_router *router, knurl_request *request,
                                  knurl_error *error);
 knurl_status knurl_router_select_raw(knurl_router *, knurl_request *,
@@ -76,5 +102,13 @@ knurl_status knurl_router_select_raw(knurl_router *, knurl_request *,
 knurl_status knurl_router_hooks_before(knurl_request *, int *, knurl_error *);
 knurl_status knurl_router_hooks_after(knurl_request *, knurl_error *);
 knurl_status knurl_router_invoke(knurl_request *request, knurl_error *error);
+knurl_status knurl_request_hooks_admit(knurl_request *, knurl_error *);
+knurl_status knurl_request_proxy_admit(knurl_request *, knurl_error *);
+knurl_status knurl_request_proxy_authenticate(knurl_request *,
+                                              struct knurl_oauth2_client *,
+                                              knurl_error *);
+int knurl_request_has_after_hooks(const knurl_request *);
+knurl_status knurl_request_hooks_after(knurl_request *, knurl_error *);
+void knurl_request_hook_cancel(knurl_request *);
 
 #endif

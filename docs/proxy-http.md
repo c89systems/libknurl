@@ -36,6 +36,18 @@ are borrowed for the synchronous callback. Failed edits remain sticky even if
 the callback ignores their return value. Transport-owned fields cannot be
 changed through generic header edits; repeated end-to-end fields retain order.
 
+Each hook handle exposes receiver methods alongside its free functions. Use
+`in->path(in)` to inspect the inbound path, `out->set_path(out, path, error)`
+to rewrite it, `response->set_header(response, name, value, error)` to edit a
+final response, or `local->respond(local, status, body, length, error)` to
+build a local reply. Both call forms share the same validation and callback
+lifetime.
+
+Before rewrite callbacks run, the proxy removes Knurl session cookies from the
+outbound headers on every route, including public routes. It removes an inbound
+`Authorization` header when Knurl has verified machine authentication.
+Proxy OAuth2 applies its upstream bearer header after rewrites.
+
 The worker rebuilds forwarding headers from connection metadata and the inbound
 Host, removing spoofed forwarding fields and connection-nominated fields. The
 forwarding source is the real TCP socket peer. Server trusted-client resolution

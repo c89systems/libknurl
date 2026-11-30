@@ -5,9 +5,13 @@ Use it to serve a site, expose a typed API or embed a reverse proxy in your own
 application. Your application supplies the handlers, schemas, storage and
 authentication policy.
 
-The standalone `knurl` executable and Lua binding are deferred until C89 Systems'
-Luthrum runtime is ready. They are archived in the repository and are excluded
-from current builds and releases. [Product direction](docs/runtime-direction.md)
+The standalone [`knurl` runner](docs/knurl.md) runs an application from
+a Lua text file of any name. Run `knurl -a docs` for the complete manual.
+It ships in separate tarballs for x86_64 and AArch64 Linux
+and Apple Silicon macOS. Native routes stay in C and each Kore worker runs
+its Lua handlers on a dedicated thread. A loadable Lua module is also
+available from source.
+[Product direction](docs/runtime-direction.md)
 
 - **Compose routes.** Use literal, parameter and regex routes with groups and
   middleware, and let handlers revise a staged reply before it goes out.
@@ -19,6 +23,8 @@ from current builds and releases. [Product direction](docs/runtime-direction.md)
   use HTTP/2 upstreams, or implement SSE and WebSocket handlers in your app.
 - **Serve files and WebDAV.** Mount directories or application asset providers,
   support range and conditional requests, and back WebDAV with custom storage.
+- **Protect routes.** Configure browser sessions, password and TOTP or email
+  login, and machine authentication. [Native authentication](docs/auth.md)
 - **Operate the server.** Configure TLS, mutual TLS and ACME, control worker
   readiness and graceful shutdown, and collect structured access logs.
 

@@ -387,6 +387,11 @@ static int origin(int listener, int control)
         }
         if (strstr(metadata, " /base/raw/a%2Fb?q=%2B ") != NULL)
             CHECK(strncmp(metadata, "GET ", 4) == 0);
+        if (strstr(metadata, " /base/raw/head ") != NULL) {
+            CHECK(strstr(metadata, "theme=dark") != NULL &&
+                  strstr(metadata, "locale=en") != NULL);
+            CHECK(strstr(metadata, "__Host-knurl-") == NULL);
+        }
         {
             const char *message =
                 "HTTP/1.1 200 OK\r\nContent-Length: 4\r\nSet-Cookie: "
@@ -413,21 +418,20 @@ static knurl_status preflight(const knurl_proxy_inbound *in,
                               knurl_error *error)
 {
     (void)data;
-    if (strcmp(knurl_proxy_inbound_path(in), "/local-large") == 0) {
+    if (strcmp(in->path(in), "/local-large") == 0) {
         char *body;
         knurl_status status;
         body = malloc(65536);
         if (body == NULL)
             return KNURL_NOMEM;
         memset(body, 'l', 65536);
-        status = knurl_proxy_local_respond(local, 200, body, 65536, error);
+        status = local->respond(local, 200, body, 65536, error);
         free(body);
         if (status == KNURL_OK)
             status =
                 knurl_proxy_local_add_header(local, "Set-Cookie", "a=1", error);
         if (status == KNURL_OK)
-            status =
-                knurl_proxy_local_add_header(local, "Set-Cookie", "b=2", error);
+            status = local->add_header(local, "Set-Cookie", "b=2", error);
         return status;
     }
     if (strcmp(knurl_proxy_inbound_path(in), "/deny") == 0) {
@@ -445,11 +449,10 @@ static knurl_status rewrite(const knurl_proxy_inbound *in,
     (void)data;
     ++rewrites;
     if (strncmp(knurl_proxy_inbound_path(in), "/p/", 3) == 0) {
-        value = knurl_proxy_inbound_path_param(in, "item");
+        value = in->path_param(in, "item");
         OBSERVE(value.length == 2 && memcmp(value.data, "ok", 2) == 0);
-        OBSERVE(knurl_proxy_outbound_select_target(out, 1, error) == KNURL_OK);
-        OBSERVE(knurl_proxy_outbound_set_path(out, "/echo%2Fraw", error) ==
-                KNURL_OK);
+        OBSERVE(out->select_target(out, 1, error) == KNURL_OK);
+        OBSERVE(out->set_path(out, "/echo%2Fraw", error) == KNURL_OK);
         OBSERVE(knurl_proxy_outbound_set_query(out, "a=1&a=2", error) ==
                 KNURL_OK);
         return knurl_proxy_outbound_set_host(out, "selected.test", error);
@@ -464,13 +467,14 @@ static knurl_status modify(knurl_proxy_response *response, void *data,
     size_t i;
     (void)data;
     ++modified;
-    for (i = 0; i < knurl_proxy_response_header_count(response); ++i) {
+    OBSERVE(response->status(response) ==
+            knurl_proxy_response_status(response));
+    for (i = 0; i < response->header_count(response); ++i) {
         OBSERVE(knurl_proxy_response_header_at(response, i, &name, &value) ==
                 KNURL_OK);
         if (strcmp(name, "X-Mode") == 0 && strcmp(value, "invalid") == 0) {
-            OBSERVE(knurl_proxy_response_add_header(response, "Content-Length",
-                                                    "4",
-                                                    error) == KNURL_INVALID);
+            OBSERVE(response->add_header(response, "Content-Length", "4",
+                                         error) == KNURL_INVALID);
             return KNURL_OK;
         }
     }
@@ -484,9 +488,9 @@ static knurl_status gateway(const knurl_error *cause, int code,
     (void)data;
     OBSERVE(cause->status != KNURL_OK && (code == 502 || code == 504));
     ++gateway_errors;
-    OBSERVE(knurl_proxy_local_respond(local, code == 502 ? 503 : 504,
-                                      code == 502 ? "gateway" : "timeout", 7,
-                                      error) == KNURL_OK);
+    OBSERVE(local->respond(local, code == 502 ? 503 : 504,
+                           code == 502 ? "gateway" : "timeout", 7,
+                           error) == KNURL_OK);
     return knurl_proxy_local_add_header(local, "X-Cause", cause->message,
                                         error);
 }
@@ -717,8 +721,9 @@ static int client(unsigned short port, int control, int stopping, int completed)
     (void)close(fd);
     fd = connect_to(port);
     CHECK(fd >= 0);
-    message = "HEAD /raw/head HTTP/1.1\r\nHost: client.test\r\nContent-Length: "
-              "0\r\n\r\n";
+    message = "HEAD /raw/head HTTP/1.1\r\nHost: client.test\r\n"
+              "Cookie: theme=dark; __Host-knurl-browser=fixture; locale=en\r\n"
+              "Cookie: __Host-knurl-other=fixture\r\nContent-Length: 0\r\n\r\n";
     CHECK(write_all(fd, message, strlen(message)) == 0 &&
           head(fd, metadata, sizeof(metadata)) == 0);
     CHECK(strstr(metadata, " 200 ") != NULL &&

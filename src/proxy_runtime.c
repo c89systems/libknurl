@@ -13,6 +13,7 @@
 #include "server_internal.h"
 #include "response_internal.h"
 #include "channel_internal.h"
+#include "loop_internal.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -102,7 +103,7 @@ static void accounting_start(struct proxy_exchange *x)
         ++next_id;
     x->accounting.request_id.high = (unsigned long)getpid() & 0xffffffffUL;
     x->accounting.request_id.low = next_id;
-    x->accounting.route = x->route->path;
+    x->accounting.route = x->request->impl->route->impl->config.path;
     x->accounting_started = x->started;
     (void)knurl_loop_now(x->loop, &x->accounting_started, NULL);
     x->accounting_active = 1;
@@ -185,6 +186,7 @@ static void request_closed(knurl_request *request,
     }
     request->impl->response->impl->progress = NULL;
     request->impl->response->impl->progress_data = NULL;
+    request->impl->proxy_exchange = NULL;
     x->request = NULL;
     x->channel = NULL;
     stop_timer(x);
@@ -398,6 +400,133 @@ static knurl_u64 wide(uint64_t value)
     return result;
 }
 
+knurl_status knurl_request_proxy_rewrite_take(knurl_request *request,
+                                              knurl_proxy_rewrite_fn rewrite,
+                                              void *data,
+                                              void (*release)(void *),
+                                              knurl_error *error)
+{
+    knurl_status status;
+    if (request == NULL || rewrite == NULL || release == NULL)
+        return knurl_fail(error, KNURL_INVALID, "proxy_rewrite",
+                          "request, director and release required");
+    status = knurl_loop_owner(knurl_request_loop(request), error);
+    if (status != KNURL_OK)
+        return status;
+    if (request->impl->route == NULL ||
+        request->impl->route->impl->config.on_headers != knurl_proxy_dispatch ||
+        request->impl->hook_stage != KNURL_HOOK_ADMISSION ||
+        request->impl->hook_cancel == NULL ||
+        request->impl->proxy_rewrite != NULL)
+        return knurl_fail(error, KNURL_STATE, "proxy_rewrite",
+                          "requires a pending proxy admission hook");
+    request->impl->proxy_rewrite = rewrite;
+    request->impl->proxy_rewrite_release = release;
+    request->impl->proxy_rewrite_data = data;
+    knurl_error_clear(error);
+    return KNURL_OK;
+}
+
+int knurl_request_proxy_upstream_response(const knurl_request *request)
+{
+    const struct proxy_exchange *x =
+        request != NULL ? request->impl->proxy_exchange : NULL;
+    return x != NULL && x->final_prepared && !x->failed;
+}
+
+const knurl_error *
+knurl_request_proxy_gateway_error(const knurl_request *request)
+{
+    const struct proxy_exchange *x =
+        request != NULL ? request->impl->proxy_exchange : NULL;
+    return x != NULL && x->local_begun &&
+                   (x->local_status == 502 || x->local_status == 504)
+               ? &x->failure
+               : NULL;
+}
+
+knurl_status knurl_request_proxy_gateway_reply(knurl_request *request,
+                                               const knurl_reply *reply,
+                                               knurl_error *error)
+{
+    struct proxy_exchange *x;
+    struct knurl_proxy_local_response_impl local;
+    knurl_reply *headers, *original;
+    knurl_response *response;
+    knurl_response_phase phase;
+    knurl_status status;
+    knurl_bytes body, type;
+    knurl_header field;
+    size_t i;
+    int code;
+    if (request == NULL || !knurl_reply_is_selected(reply) ||
+        (knurl_reply_payload_kind(reply) != KNURL_REPLY_BYTES &&
+         knurl_reply_payload_kind(reply) != KNURL_REPLY_EMPTY))
+        return knurl_fail(error, KNURL_INVALID, "proxy_gateway_reply",
+                          "staged byte or status reply required");
+    status = knurl_loop_owner(knurl_request_loop(request), error);
+    if (status != KNURL_OK)
+        return status;
+    response = request->impl->response;
+    x = request->impl->proxy_exchange;
+    if (knurl_request_proxy_gateway_error(request) == NULL ||
+        request->impl->hook_stage != KNURL_HOOK_AFTER ||
+        request->impl->hook_cancel == NULL ||
+        !response->impl->final_headers_waiting || x->local_offset != 0)
+        return knurl_fail(error, KNURL_STATE, "proxy_gateway_reply",
+                          "requires a pending gateway error hook");
+    phase = response->impl->phase;
+    code = knurl_reply_status_code(reply);
+    body = knurl_reply_body(reply);
+    type = knurl_reply_content_type(reply);
+    knurl_proxy_local_init(&local);
+    status = knurl_proxy_local_set(&local, code, body.data, body.length, error);
+    if (status == KNURL_OK)
+        status = knurl_reply_new(&headers, error);
+    if (status == KNURL_OK) {
+        original = response->impl->headers;
+        response->impl->phase = KNURL_RESPONSE_BUILDING;
+        response->impl->headers = headers;
+        for (i = 0; status == KNURL_OK && i < knurl_reply_header_count(reply);
+             ++i) {
+            (void)knurl_reply_header_at(reply, i, &field, NULL);
+            if (!knurl_proxy_response_header_editable(field.name.data))
+                status = knurl_fail(error, KNURL_INVALID, "proxy_gateway_reply",
+                                    "cannot edit transport headers");
+            else
+                status = knurl_response_header_add(response, field.name.data,
+                                                   field.value.data, error);
+        }
+        if (status == KNURL_OK && type.data != NULL)
+            status = knurl_response_header_set(response, "content-type",
+                                               type.data, error);
+        if (status == KNURL_OK && knurl_request_auth(request) != NULL)
+            status = knurl_response_header_set(response, "cache-control",
+                                               "private, no-store", error);
+        response->impl->phase = phase;
+        if (status == KNURL_OK)
+            (void)knurl_reply_destroy(original, NULL);
+        else {
+            response->impl->headers = original;
+            (void)knurl_reply_destroy(headers, NULL);
+        }
+    }
+    if (status != KNURL_OK) {
+        knurl_proxy_local_cleanup(&local);
+        return status;
+    }
+    knurl_proxy_local_cleanup(&x->local);
+    x->local = local;
+    response->impl->outcome.status = code;
+    response->impl->suppressed = request->impl->method == KNURL_HTTP_HEAD ||
+                                 code == 204 || code == 205 || code == 304;
+    response->impl->has_length = code != 204 && code != 205 && code != 304;
+    response->impl->length = wide((uint64_t)body.length);
+    x->local_status = code;
+    knurl_error_clear(error);
+    return KNURL_OK;
+}
+
 static knurl_status prepare_local(struct proxy_exchange *x)
 {
     knurl_response *r;
@@ -423,12 +552,13 @@ static knurl_status prepare_local(struct proxy_exchange *x)
             (void)knurl_response_abort(r, x->failure.status, NULL);
             return KNURL_STATE;
         }
+        x->request->impl->hook_after = 0;
         if (x->local_status == 502 || x->local_status == 504)
             knurl_proxy_local_error(x->route, &x->failure, x->local_status,
                                     &x->local);
         else {
             knurl_proxy_local_init(&x->local);
-            if (knurl_proxy_local_respond(
+            if (knurl_proxy_local_set(
                     &x->local, x->local_status, x->failure.message,
                     strlen(x->failure.message), NULL) != KNURL_OK) {
                 (void)knurl_response_abort(r, KNURL_NOMEM, NULL);
@@ -539,6 +669,8 @@ static knurl_status final_headers(struct proxy_exchange *x)
     r = x->request->impl->response;
     up = &x->upstream.response;
     if (!x->final_prepared) {
+        knurl_proxy_oauth2_response(x->request, x->route->oauth2, up->status,
+                                    &up->headers);
         status = knurl_proxy_response_apply(
             up, &x->upstream.outbound_headers, x->route->modify_response,
             x->route->modify_response_userdata, &code, NULL);
@@ -726,8 +858,9 @@ static int add_header(struct proxy_exchange *x, const char *name,
 
 static knurl_status simple_reply(knurl_request *request,
                                  knurl_request_plan *plan,
-                                 knurl_proxy_local_response *local, int code,
-                                 const char *message, knurl_error *error)
+                                 struct knurl_proxy_local_response_impl *local,
+                                 int code, const char *message,
+                                 knurl_error *error)
 {
     knurl_status status;
     knurl_bytes body;
@@ -811,12 +944,11 @@ knurl_status knurl_proxy_dispatch(knurl_request *request,
     knurl_proxy_headers inbound;
     knurl_proxy_headers sanitized;
     knurl_proxy_request_head head;
-    knurl_proxy_inbound input;
-    knurl_proxy_outbound directed;
-    knurl_proxy_local_response local;
+    struct knurl_proxy_outbound_impl directed;
+    struct knurl_proxy_local_response_impl local;
     knurl_proxy_http_upload upload;
     knurl_channel_config channel;
-    knurl_status status;
+    knurl_status status, token_failure;
     const char *url;
     static const char *const methods[] = {
         "",     "GET",     "POST",     "PUT",   "PATCH", "DELETE",
@@ -869,7 +1001,20 @@ knurl_status knurl_proxy_dispatch(knurl_request *request,
                               "invalid proxy WebSocket handshake\n", error);
         goto finished;
     }
-    if (route->preflight != NULL) {
+    status = knurl_request_proxy_admit(request, error);
+    if (status != KNURL_OK)
+        goto finished;
+    status = knurl_request_proxy_authenticate(request, route->oauth2, error);
+    if (status == KNURL_LIMIT)
+        status = simple_reply(request, plan, NULL, 503,
+                              "proxy token worker unavailable\n", error);
+    if (status != KNURL_OK || plan->disposition == KNURL_REQUEST_REPLY)
+        goto finished;
+    token_failure = request->impl->proxy_token_failure;
+    if (token_failure == KNURL_OK && route->preflight != NULL) {
+        struct knurl_proxy_inbound_impl input;
+        knurl_proxy_inbound inbound_view;
+        knurl_proxy_local_response local_view = knurl_proxy_local_view(&local);
         input.method = request->impl->method;
         input.path = request->impl->raw_path.data;
         input.query = request->impl->query.data;
@@ -877,8 +1022,9 @@ knurl_status knurl_proxy_dispatch(knurl_request *request,
         input.headers = &inbound;
         input.matched_request = request;
         input.websocket = head.websocket_upgrade;
-        status =
-            route->preflight(&input, &local, route->preflight_userdata, error);
+        inbound_view = knurl_proxy_inbound_view(&input);
+        status = route->preflight(&inbound_view, &local_view,
+                                  route->preflight_userdata, error);
         if (status != KNURL_OK || local.failure != KNURL_OK ||
             (!local.status && local.headers.count)) {
             status = simple_reply(request, plan, NULL, 500,
@@ -919,6 +1065,7 @@ knurl_status knurl_proxy_dispatch(knurl_request *request,
     x->accounting.kind = head.websocket_upgrade ? "websocket" : "http";
     plan->on_close = request_closed;
     plan->userdata = x;
+    request->impl->proxy_exchange = x;
     knurl_channel_config_init(&channel);
     channel.on_event = channel_ready;
     channel.on_close = channel_closed;
@@ -931,6 +1078,13 @@ knurl_status knurl_proxy_dispatch(knurl_request *request,
                                       x, error);
     request->impl->response->impl->progress = knurl_proxy_progress;
     request->impl->response->impl->progress_data = x;
+    if (status == KNURL_OK && token_failure != KNURL_OK) {
+        knurl_proxy_record_failure(x, token_failure,
+                                   token_failure == KNURL_TIMEOUT ? 504 : 502,
+                                   "proxy OAuth2 token endpoint unavailable");
+        knurl_proxy_schedule(x);
+        goto finished;
+    }
     if (status == KNURL_OK &&
         knurl_proxy_headers_sanitize_request(&inbound, &sanitized) !=
             KNURL_PROXY_HEADER_OK)

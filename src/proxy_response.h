@@ -4,7 +4,7 @@
 #include "proxy_http.h"
 #include "proxy_route_internal.h"
 
-struct knurl_proxy_response {
+struct knurl_proxy_response_impl {
     const knurl_proxy_http_response *upstream;
     knurl_proxy_headers *headers;
     int status;

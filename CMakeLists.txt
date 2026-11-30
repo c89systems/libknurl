@@ -30,14 +30,18 @@ function(knurl_c89 target)
   endif()
 endfunction()
 
+function(knurl_linux_loader out)
+  file(GLOB loaders "${CMAKE_SYSROOT}/lib/ld-linux*.so*" "${CMAKE_SYSROOT}/lib/ld-musl*.so*")
+  list(LENGTH loaders loader_count)
+  if(NOT loader_count EQUAL 1)
+    message(FATAL_ERROR "Expected one selected runtime loader in ${CMAKE_SYSROOT}/lib")
+  endif()
+  set(${out} "${loaders}" PARENT_SCOPE)
+endfunction()
+
 function(knurl_local_runtime target)
   if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    file(GLOB loaders "${CMAKE_SYSROOT}/lib/ld-linux*.so*" "${CMAKE_SYSROOT}/lib/ld-musl*.so*")
-    list(LENGTH loaders loader_count)
-    if(NOT loader_count EQUAL 1)
-      message(FATAL_ERROR "Expected one selected runtime loader in ${CMAKE_SYSROOT}/lib")
-    endif()
-    list(GET loaders 0 loader)
+    knurl_linux_loader(loader)
     target_link_options(${target} PRIVATE "-Wl,--dynamic-linker,${loader}" -Wl,--disable-new-dtags)
     set_target_properties(${target} PROPERTIES BUILD_RPATH
       "${CMAKE_SYSROOT}/lib;${CMAKE_SYSROOT}/usr/lib;${KNURL_SDK_ROOT}/cpkt/lib;${KNURL_SDK_ROOT}/lonejson/lib;${KNURL_SDK_ROOT}/pslog/lib")
@@ -58,7 +62,7 @@ add_library(knurl_objects OBJECT src/common.c src/u64.c src/input.c src/input_re
   src/webdav.c src/webdav_http.c src/webdav_propfind.c src/upload.c src/upload_metadata.c src/upload_reader.c src/upload_file.c
   src/autoblock.c src/logging.c src/access_log_file.c src/kore_logging.c src/address.c src/policy.c src/kore_policy.c src/headers.c src/source.c src/reply.c src/config_init.c src/config_copy.c
   src/config_normalize.c src/server.c src/router.c src/route_path.c
-  src/request.c src/request_decode.c src/router_dispatch.c
+  src/request.c src/request_decode.c src/router_dispatch.c src/route_hooks.c
   src/kore_runtime.c src/kore_http.c src/kore_loop.c src/kore_control.c
   src/loop.c src/loop_timer.c src/loop_waker.c
   src/response.c src/kore_response.c src/body.c src/body_materialize.c
@@ -76,6 +80,9 @@ add_library(knurl_objects OBJECT src/common.c src/u64.c src/input.c src/input_re
 target_sources(knurl_objects PRIVATE src/static_gzip.c src/static_encoding.c)
 target_sources(knurl_objects PRIVATE src/ca.c)
 target_sources(knurl_objects PRIVATE src/task.c)
+target_sources(knurl_objects PRIVATE src/auth.c src/auth_work.c src/auth_route.c
+  src/auth_secret.c src/auth_json.c src/auth_store.c src/auth_smtp.c src/auth_oidc.c
+  src/auth_http.c src/auth_workflow.c src/oauth2.c src/proxy_oauth2.c)
 target_sources(knurl_objects PRIVATE src/acme_file.c)
 target_sources(knurl_objects PRIVATE src/mmdb.c src/mmdb_decode.c src/mmdb_file.c src/mmdb_cache.c)
 target_sources(knurl_objects PRIVATE src/mmdb_prefix.c)
@@ -83,6 +90,7 @@ target_sources(knurl_objects PRIVATE src/ip.c src/forwarded.c src/acl.c src/acl_
 target_include_directories(knurl_objects PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
 target_include_directories(knurl_objects PRIVATE "${kore_source_dir}/include/kore")
 target_link_libraries(knurl_objects PRIVATE OpenSSL::SSL CURL::libcurl LibXml2::LibXml2 lonejson::lonejson pslog::pslog_shared)
+target_link_libraries(knurl_objects PRIVATE lonejson::oidc lonejson::openssl)
 target_link_libraries(knurl_objects PRIVATE ZLIB::ZLIB)
 file(STRINGS vendor/kore.revision kore_revision LIMIT_COUNT 1)
 target_compile_definitions(knurl_objects PRIVATE KNURL_VERSION="${PROJECT_VERSION}"
@@ -100,6 +108,20 @@ knurl_kore_object_dependencies("${kore_source_dir}/.patched"
   "${CMAKE_CURRENT_SOURCE_DIR}/src/kore_process.c"
   "${CMAKE_CURRENT_SOURCE_DIR}/src/kore_acme.c"
   "${CMAKE_CURRENT_SOURCE_DIR}/src/kore_tls_state.c")
+function(knurl_embed target name path)
+  set(output "${CMAKE_CURRENT_BINARY_DIR}/${name}.inc")
+  get_filename_component(input "${path}" ABSOLUTE BASE_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
+  add_custom_command(OUTPUT "${output}" COMMAND "${CMAKE_COMMAND}"
+    "-DINPUT=${input}" "-DOUTPUT=${output}" "-DNAME=${name}"
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedLua.cmake"
+    DEPENDS "${input}" cmake/EmbedLua.cmake VERBATIM)
+  target_sources(${target} PRIVATE "${output}")
+endfunction()
+target_sources(knurl_objects PRIVATE src/lua_source.c)
+target_include_directories(knurl_objects PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+knurl_embed(knurl_objects curl_core_source lua/curl-core.lua)
+knurl_embed(knurl_objects curl_source lua/curl.lua)
+knurl_embed(knurl_objects smtp_source lua/knurl/smtp.lua)
 knurl_c89(knurl_objects)
 # ABI 0 is retained for 0.2.0.
 set(KNURL_ABI_VERSION 0)
@@ -130,9 +152,9 @@ target_link_libraries(knurl_static PRIVATE OpenSSL::SSL CURL::libcurl LibXml2::L
   pslog::pslog_static Threads::Threads)
 target_link_libraries(knurl_static PUBLIC lonejson::lonejson_static)
 target_link_libraries(knurl_static PRIVATE ZLIB::ZLIB)
-set(knurl_core_headers include/knurl/mmdb.h include/knurl/common.h include/knurl/input.h include/knurl/http.h include/knurl/knurl.h
-  include/knurl/io.h include/knurl/reply.h include/knurl/tls.h
-  include/knurl/server.h include/knurl/pslog.h include/knurl/openapi.h include/knurl/router.h include/knurl/request.h include/knurl/kore.h
+set(knurl_core_headers include/knurl/mmdb.h include/knurl/common.h include/knurl/auth.h include/knurl/input.h include/knurl/http.h include/knurl/knurl.h
+  include/knurl/io.h include/knurl/reply.h include/knurl/tls.h include/knurl/lua_source.h
+  include/knurl/server.h include/knurl/log.h include/knurl/pslog.h include/knurl/openapi.h include/knurl/router.h include/knurl/request.h include/knurl/kore.h
   include/knurl/loop.h include/knurl/task.h include/knurl/response.h include/knurl/dispatch.h
   include/knurl/body.h include/knurl/upload.h include/knurl/channel.h include/knurl/websocket.h
   include/knurl/proxy.h include/knurl/xml.h include/knurl/lonejson.h
@@ -162,8 +184,80 @@ if(CMAKE_HOST_SYSTEM_NAME STREQUAL CMAKE_SYSTEM_NAME AND CMAKE_HOST_SYSTEM_PROCE
   set(knurl_can_run TRUE)
 endif()
 include(cmake/SDK.cmake)
+option(KNURL_BUILD_LUA "Build the standalone Lua module" OFF)
+option(KNURL_BUILD_BINARY "Build the knurl Lua application runner" OFF)
+file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/cmake/RunnerTargets.txt" knurl_runner_targets)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/cmake/RunnerTargets.txt")
+if(KNURL_BUILD_BINARY AND NOT KNURL_TARGET IN_LIST knurl_runner_targets)
+  message(FATAL_ERROR "The knurl runner targets are ${knurl_runner_targets}")
+endif()
+if(KNURL_BUILD_LUA OR KNURL_BUILD_BINARY)
+  find_package(Lua 5.5.1 EXACT CONFIG REQUIRED)
+  add_subdirectory(lua)
+endif()
+if(KNURL_BUILD_BINARY)
+  add_executable(knurl binary/main.c binary/auth.c)
+  knurl_embed(knurl pslog_facade "${knurl_pslog_facade}")
+  knurl_embed(knurl lonejson_facade "${knurl_lonejson_facade}")
+  knurl_embed(knurl knurl_docs docs/knurl.md)
+  target_include_directories(knurl PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+  target_sources(knurl PRIVATE $<TARGET_OBJECTS:knurl_lua_objects>
+    $<TARGET_OBJECTS:knurl_pslog_lua> $<TARGET_OBJECTS:knurl_lonejson_lua>)
+  target_link_libraries(knurl PRIVATE knurl::static Lua::Lua)
+  target_compile_definitions(knurl PRIVATE _GNU_SOURCE=1 $<$<PLATFORM_ID:Darwin>:_DARWIN_C_SOURCE=1>)
+  knurl_c89(knurl)
+  if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    target_link_options(knurl PRIVATE -static)
+  endif()
+  include(cmake/Runner.cmake)
+  install(TARGETS knurl RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}"
+    COMPONENT binary EXCLUDE_FROM_ALL)
+  foreach(provider pslog lonejson)
+    install(FILES "${knurl_${provider}_license}" DESTINATION "${CMAKE_INSTALL_DATADIR}/licenses/knurl/${provider}-lua"
+      COMPONENT binary EXCLUDE_FROM_ALL)
+  endforeach()
+endif()
 
 if(BUILD_TESTING)
+  if(KNURL_BUILD_BINARY AND (knurl_can_run OR KNURL_TARGET STREQUAL "aarch64-linux-musl"))
+    add_executable(knurl_binary_test tests/lua/binary.c tests/acl-wire.c)
+    add_dependencies(knurl_binary_test knurl_mmdb_fixtures)
+    target_compile_definitions(knurl_binary_test PRIVATE $<$<PLATFORM_ID:Darwin>:_DARWIN_C_SOURCE=1>)
+    knurl_c89(knurl_binary_test)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+      target_link_options(knurl_binary_test PRIVATE -static)
+    endif()
+    if(NOT knurl_can_run)
+      find_program(binary_emulator qemu-aarch64 REQUIRED)
+    endif()
+    foreach(mode normal init-failure stop-failure hook-timeout)
+      add_test(NAME knurl.binary-${mode} COMMAND "${CMAKE_COMMAND}"
+        "-DHOST=$<TARGET_FILE:knurl_binary_test>" "-DBINARY=$<TARGET_FILE:knurl>"
+        "-DEMULATOR=${binary_emulator}"
+        "-DPROVIDERS=${KNURL_SDK_ROOT}"
+        "-DMMDB_FIXTURES=${CMAKE_BINARY_DIR}/tests/mmdb-fixtures"
+        "-DSCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/lua/binary.lua"
+        "-DWORK=${CMAKE_BINARY_DIR}/tests/lua-binary-${mode}" "-DMODE=${mode}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/lua/RunBinary.cmake")
+      set_tests_properties(knurl.binary-${mode} PROPERTIES TIMEOUT 22)
+    endforeach()
+    add_test(NAME knurl.binary-package COMMAND "${CMAKE_COMMAND}"
+      "-DBUILD_DIR=${CMAKE_BINARY_DIR}" -P "${CMAKE_CURRENT_SOURCE_DIR}/binary/Package.cmake")
+    set_tests_properties(knurl.binary-package PROPERTIES TIMEOUT 60)
+  endif()
+  if(KNURL_BUILD_LUA)
+    add_executable(knurl_lua_config_test tests/lua/config.c tests/acl-wire.c)
+    target_compile_definitions(knurl_lua_config_test PRIVATE $<$<PLATFORM_ID:Darwin>:_DARWIN_C_SOURCE=1>)
+    target_link_libraries(knurl_lua_config_test PRIVATE cpkt::lua_shared)
+    knurl_c89(knurl_lua_config_test)
+    knurl_local_runtime(knurl_lua_config_test)
+    add_test(NAME knurl.lua-config COMMAND "${CMAKE_COMMAND}"
+      "-DHOST=$<TARGET_FILE:knurl_lua_config_test>" "-DBUILD=${CMAKE_BINARY_DIR}"
+      "-DWORK=${CMAKE_BINARY_DIR}/tests/lua" "-DLIBDIR=${CMAKE_INSTALL_LIBDIR}"
+      "-DSCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/lua/config.lua"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/lua/Run.cmake")
+    set_tests_properties(knurl.lua-config PROPERTIES TIMEOUT 25)
+  endif()
   foreach(name ca acme-file)
     add_executable(knurl_${name} tests/${name}.c)
     target_link_libraries(knurl_${name} PRIVATE knurl::shared)
@@ -243,7 +337,7 @@ if(BUILD_TESTING)
   knurl_local_runtime(knurl_autoblock)
   add_test(NAME knurl.autoblock COMMAND knurl_autoblock)
   set_tests_properties(knurl.autoblock PROPERTIES TIMEOUT 5)
-  add_executable(knurl_log_backend tests/log-backend.c)
+  add_executable(knurl_log_backend tests/log-backend.c tests/acl-wire.c)
   target_include_directories(knurl_log_backend PRIVATE "${kore_source_dir}/include/kore")
   target_compile_definitions(knurl_log_backend PRIVATE $<TARGET_PROPERTY:knurl_kore,COMPILE_DEFINITIONS>)
   target_link_libraries(knurl_log_backend PRIVATE knurl::static pslog::pslog_static OpenSSL::SSL CURL::libcurl)
@@ -334,6 +428,8 @@ if(BUILD_TESTING)
     add_test(NAME knurl.${codec} COMMAND knurl_${codec})
     set_tests_properties(knurl.${codec} PROPERTIES TIMEOUT 8)
   endforeach()
+  # This fixture commits 129 concurrent uploads durably before probing them.
+  set_tests_properties(knurl.webdav-runtime PROPERTIES TIMEOUT 20)
   add_test(NAME knurl.vectis-response-head-bounded COMMAND knurl_vectis-response-head bounded)
   add_test(NAME knurl.vectis-response-head-plain COMMAND knurl_vectis-response-head plain)
   set_tests_properties(knurl.vectis-response-head-bounded knurl.vectis-response-head-plain
@@ -544,6 +640,38 @@ if(BUILD_TESTING)
   knurl_c89(knurl_task)
   knurl_local_runtime(knurl_task)
   add_test(NAME knurl.task COMMAND knurl_task)
+  add_executable(knurl_auth_references tests/auth-references.c)
+  target_include_directories(knurl_auth_references PRIVATE src)
+  target_link_libraries(knurl_auth_references PRIVATE knurl::static Threads::Threads)
+  target_compile_definitions(knurl_auth_references PRIVATE $<$<PLATFORM_ID:Darwin>:_DARWIN_C_SOURCE=1>)
+  knurl_c89(knurl_auth_references)
+  knurl_local_runtime(knurl_auth_references)
+  add_test(NAME knurl.auth-references COMMAND knurl_auth_references "${CMAKE_CURRENT_BINARY_DIR}")
+  set_tests_properties(knurl.auth-references PROPERTIES TIMEOUT 10)
+  add_executable(knurl_auth_runtime tests/auth-runtime.c)
+  target_link_libraries(knurl_auth_runtime PRIVATE knurl::shared cpkt::openssl_ssl_shared)
+  target_compile_definitions(knurl_auth_runtime PRIVATE $<$<PLATFORM_ID:Darwin>:_DARWIN_C_SOURCE=1>)
+  knurl_c89(knurl_auth_runtime)
+  knurl_local_runtime(knurl_auth_runtime)
+  if(knurl_can_run)
+    add_test(NAME knurl.auth-runtime COMMAND "${CMAKE_COMMAND}"
+      "-DTEST=$<TARGET_FILE:knurl_auth_runtime>" "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/tests/auth-runtime"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/RunAuth.cmake")
+    set_tests_properties(knurl.auth-runtime PROPERTIES TIMEOUT 30)
+    if(KNURL_BUILD_BINARY)
+      add_test(NAME knurl.auth-runner COMMAND "${CMAKE_COMMAND}"
+        "-DTEST=$<TARGET_FILE:knurl_auth_runtime>" "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/tests/auth-runner"
+        "-DRUNNER=$<TARGET_FILE:knurl>" "-DSCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/lua/auth.lua"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/RunAuth.cmake")
+      set_tests_properties(knurl.auth-runner PROPERTIES TIMEOUT 30)
+    endif()
+  endif()
+  add_executable(knurl_blocking_route tests/blocking-route.c tests/acl-wire.c)
+  target_link_libraries(knurl_blocking_route PRIVATE knurl::shared Threads::Threads)
+  knurl_c89(knurl_blocking_route)
+  knurl_local_runtime(knurl_blocking_route)
+  add_test(NAME knurl.blocking-route COMMAND knurl_blocking_route)
+  set_tests_properties(knurl.blocking-route PROPERTIES TIMEOUT 12)
   set_tests_properties(knurl.task PROPERTIES TIMEOUT 12)
   target_link_libraries(knurl_server_runtime PRIVATE knurl::shared Threads::Threads)
   knurl_c89(knurl_server_runtime)
@@ -743,6 +871,9 @@ if(BUILD_TESTING)
     list(FILTER runtime_tests INCLUDE REGEX "^knurl\\.")
     list(REMOVE_ITEM runtime_tests knurl.public-boundary knurl.installed-consumer
       knurl.sdk-package)
+    if(binary_emulator)
+      list(FILTER runtime_tests EXCLUDE REGEX "^knurl[.]binary-")
+    endif()
     set_tests_properties(${runtime_tests} PROPERTIES DISABLED TRUE)
   endif()
 endif()

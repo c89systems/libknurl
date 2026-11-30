@@ -1,4 +1,5 @@
 #include "request_internal.h"
+#include <knurl/upload.h>
 #include <knurl/kore.h>
 #include <knurl/websocket.h>
 #include <knurl/xml.h>
@@ -13,6 +14,7 @@
 #include "reply_internal.h"
 #include "body_internal.h"
 #include <knurl/loop.h>
+#include <openssl/crypto.h>
 
 #include <stdlib.h>
 #include <string.h>
@@ -270,6 +272,13 @@ void knurl_request_set_userdata(knurl_request *request, void *userdata)
 void knurl_request_cleanup(knurl_request *request)
 {
     size_t i;
+    if (request->impl->proxy_authorization != NULL) {
+        OPENSSL_cleanse(request->impl->proxy_authorization,
+                        strlen(request->impl->proxy_authorization));
+        free(request->impl->proxy_authorization);
+    }
+    if (request->impl->proxy_rewrite_release != NULL)
+        request->impl->proxy_rewrite_release(request->impl->proxy_rewrite_data);
     if (request->impl->reply != NULL) {
         request->impl->reply->impl->owner = NULL;
         (void)knurl_reply_destroy(request->impl->reply, NULL);
@@ -298,59 +307,70 @@ void knurl_request_cleanup(knurl_request *request)
 
 void knurl_request_receiver_init(knurl_request *receiver)
 {
-    static const knurl_request methods = {knurl_request_query_long,
-                                          knurl_request_param_long,
-                                          knurl_request_query_u64,
-                                          knurl_request_param_u64,
-                                          knurl_request_query_boolean,
-                                          knurl_request_param_boolean,
-                                          knurl_kore_request,
-                                          knurl_websocket_accept,
-                                          knurl_request_xml_into,
-                                          knurl_request_json_into,
-                                          knurl_request_json_validate,
-                                          knurl_request_json_array_each,
-                                          knurl_request_response,
-                                          knurl_request_server,
-                                          knurl_request_loop,
-                                          knurl_request_method,
-                                          knurl_request_method_token,
-                                          knurl_request_version,
-                                          knurl_request_target,
-                                          knurl_request_raw_path,
-                                          knurl_request_path,
-                                          knurl_request_query,
-                                          knurl_request_authority,
-                                          knurl_request_listener_index,
-                                          knurl_request_header_count,
-                                          knurl_request_trailer_count,
-                                          knurl_request_trailer_at,
-                                          knurl_request_trailer_first,
-                                          knurl_request_header_at,
-                                          knurl_request_header_first,
-                                          knurl_request_query_count,
-                                          knurl_request_query_at,
-                                          knurl_request_query_first,
-                                          knurl_request_path_param,
-                                          knurl_request_peer,
-                                          knurl_request_local,
-                                          knurl_request_effective_address,
-                                          knurl_request_correlation_id,
-                                          knurl_request_event,
-                                          knurl_request_is_tls,
-                                          knurl_request_content_length,
-                                          knurl_request_body_bytes,
-                                          knurl_request_userdata,
-                                          knurl_request_set_userdata,
-                                          knurl_webdav_request_principal,
-                                          knurl_request_body,
-                                          knurl_request_body_materialize,
-                                          knurl_request_body_copy,
-                                          knurl_request_body_spill,
-                                          knurl_request_body_resume,
-                                          knurl_request_takeover,
-                                          knurl_request_resume,
-                                          NULL};
+    static const knurl_request methods = {
+        knurl_request_query_long,
+        knurl_request_param_long,
+        knurl_request_query_u64,
+        knurl_request_param_u64,
+        knurl_request_query_boolean,
+        knurl_request_param_boolean,
+        knurl_kore_request,
+        knurl_websocket_accept,
+        knurl_request_xml_into,
+        knurl_request_json_into,
+        knurl_request_json_validate,
+        knurl_request_json_array_each,
+        knurl_request_response,
+        knurl_request_server,
+        knurl_request_loop,
+        knurl_request_method,
+        knurl_request_method_token,
+        knurl_request_version,
+        knurl_request_target,
+        knurl_request_raw_path,
+        knurl_request_path,
+        knurl_request_query,
+        knurl_request_authority,
+        knurl_request_listener_index,
+        knurl_request_header_count,
+        knurl_request_trailer_count,
+        knurl_request_trailer_at,
+        knurl_request_trailer_first,
+        knurl_request_header_at,
+        knurl_request_header_first,
+        knurl_request_query_count,
+        knurl_request_query_at,
+        knurl_request_query_first,
+        knurl_request_path_param,
+        knurl_request_peer,
+        knurl_request_local,
+        knurl_request_effective_address,
+        knurl_request_correlation_id,
+        knurl_request_event,
+        knurl_request_is_tls,
+        knurl_request_content_length,
+        knurl_request_body_bytes,
+        knurl_request_userdata,
+        knurl_request_set_userdata,
+        knurl_webdav_request_principal,
+        knurl_request_body,
+        knurl_request_body_materialize,
+        knurl_request_body_copy,
+        knurl_request_body_spill,
+        knurl_request_body_resume,
+        knurl_request_takeover,
+        knurl_request_resume,
+        NULL,
+        knurl_request_auth,
+        knurl_request_snapshot_copy,
+        knurl_request_hook_wait,
+        knurl_request_hook_resume,
+        knurl_request_hook_remove_header,
+        knurl_request_proxy_rewrite_take,
+        knurl_request_proxy_upstream_response,
+        knurl_request_proxy_gateway_error,
+        knurl_request_proxy_gateway_reply,
+    };
     *receiver = methods;
     receiver->impl = (struct knurl_request_impl *)receiver;
 }

@@ -11,7 +11,7 @@
 struct knurl_job {
     knurl_executor *executor;
     knurl_job_config config;
-    knurl_job *next, *queue_next;
+    knurl_job *next, *queue_next, *running_next;
     unsigned char *arguments, *result;
     size_t result_size;
     pthread_t thread;
@@ -26,11 +26,14 @@ struct knurl_executor {
     knurl_executor *next;
     knurl_executor_config config;
     pthread_mutex_t queue_lock;
-    knurl_job *queue_head, *queue_tail, *jobs, *jobs_tail;
+    pthread_cond_t ready;
+    knurl_job *queue_head, *queue_tail, *jobs, *jobs_tail, *keyed_running;
     knurl_watch *watch;
     knurl_timer *timer;
     int work[2], notify[2];
     size_t count, registrations;
+    size_t initialized;
+    knurl_error start_error, stop_error;
     unsigned int live, closing;
     int exposed, finishing, linked;
 };
@@ -38,6 +41,20 @@ static knurl_status fail(knurl_error *error, knurl_status status,
                          const char *message)
 {
     return knurl_fail(error, status, "executor", message);
+}
+static knurl_status lifecycle(knurl_executor *e,
+                              knurl_status (*callback)(void *, knurl_error *),
+                              knurl_error *error)
+{
+    knurl_status status;
+    knurl_error_clear(error);
+    status = callback(e->config.thread_userdata, error);
+    if (status < KNURL_OK || status == KNURL_AGAIN || status == KNURL_EOF ||
+        status > KNURL_BACKEND)
+        status = KNURL_INVALID;
+    if (status != KNURL_OK && error->status != status)
+        fail(error, status, "native thread lifecycle callback failed");
+    return status;
 }
 static knurl_status owner(knurl_executor *e, knurl_error *error)
 {
@@ -113,17 +130,85 @@ knurl_status knurl_job_result_copy(knurl_job *job, knurl_bytes result,
     knurl_error_clear(error);
     return KNURL_OK;
 }
+static int same_key(const knurl_job_config *a, const knurl_job_config *b)
+{
+    if (a->serial_key == NULL || b->serial_key == NULL ||
+        a->serial_key_size != b->serial_key_size)
+        return 0;
+    if (a->serial_key_size == 0)
+        return a->serial_key == b->serial_key;
+    return memcmp(a->serial_key, b->serial_key, a->serial_key_size) == 0;
+}
+
+/* The queue lock protects both pending jobs and reservations held by
+ * running jobs. Waiting for a provider must not occupy a native thread. */
+static knurl_job *take_job(knurl_executor *e)
+{
+    knurl_job *job, *previous = NULL, *running;
+    for (job = e->queue_head; job != NULL && job->config.serial_key != NULL;
+         job = job->queue_next) {
+        for (running = e->keyed_running; running != NULL;
+             running = running->running_next)
+            if (same_key(&job->config, &running->config))
+                break;
+        if (running == NULL)
+            break;
+        previous = job;
+    }
+    if (job == NULL)
+        return NULL;
+    if (previous == NULL)
+        e->queue_head = job->queue_next;
+    else
+        previous->queue_next = job->queue_next;
+    if (e->queue_tail == job)
+        e->queue_tail = previous;
+    job->queue_next = NULL;
+    if (job->config.serial_key != NULL) {
+        job->running_next = e->keyed_running;
+        e->keyed_running = job;
+    }
+    return job;
+}
+
+static void release_key(knurl_executor *e, knurl_job *job)
+{
+    knurl_job **link;
+    if (job->config.serial_key == NULL)
+        return;
+    (void)pthread_mutex_lock(&e->queue_lock);
+    link = &e->keyed_running;
+    while (*link != job)
+        link = &(*link)->running_next;
+    *link = job->running_next;
+    /* Idle threads may have consumed the queued jobs' earlier wakeups. */
+    if (e->queue_head != NULL)
+        (void)signal_pipe(e->work[1], 1);
+    (void)pthread_mutex_unlock(&e->queue_lock);
+}
+
 static void *worker_main(void *data)
 {
     knurl_executor *e = data;
     knurl_job *job;
     struct pollfd descriptor;
+    knurl_error error;
+    knurl_status status = KNURL_OK;
     unsigned char byte;
     int n;
     descriptor.fd = e->work[0];
     descriptor.events = POLLIN;
     descriptor.revents = 0;
-    for (;;) {
+    if (e->config.on_thread_start != NULL) {
+        status = lifecycle(e, e->config.on_thread_start, &error);
+        (void)pthread_mutex_lock(&e->queue_lock);
+        if (status != KNURL_OK && e->start_error.status == KNURL_OK)
+            e->start_error = error;
+        ++e->initialized;
+        (void)pthread_cond_signal(&e->ready);
+        (void)pthread_mutex_unlock(&e->queue_lock);
+    }
+    while (status == KNURL_OK) {
         if (__atomic_load_n(&e->closing, __ATOMIC_ACQUIRE))
             break;
         do {
@@ -134,13 +219,7 @@ static void *worker_main(void *data)
         if (read(e->work[0], &byte, 1) != 1)
             continue;
         (void)pthread_mutex_lock(&e->queue_lock);
-        job = e->queue_head;
-        if (job != NULL) {
-            e->queue_head = job->queue_next;
-            if (e->queue_head == NULL)
-                e->queue_tail = NULL;
-            job->queue_next = NULL;
-        }
+        job = take_job(e);
         (void)pthread_mutex_unlock(&e->queue_lock);
         if (job == NULL)
             continue;
@@ -162,8 +241,16 @@ static void *worker_main(void *data)
                 fail(&job->error, job->work_status, "native callback failed");
         }
         (void)knurl_loop_monotonic(&job->finished, NULL);
+        release_key(e, job);
         __atomic_store_n(&job->done, 1, __ATOMIC_RELEASE);
         (void)signal_pipe(e->notify[1], 1);
+    }
+    if (status == KNURL_OK && e->config.on_thread_stop != NULL &&
+        lifecycle(e, e->config.on_thread_stop, &error) != KNURL_OK) {
+        (void)pthread_mutex_lock(&e->queue_lock);
+        if (e->stop_error.status == KNURL_OK)
+            e->stop_error = error;
+        (void)pthread_mutex_unlock(&e->queue_lock);
     }
     /* After this final release store, the worker never accesses e, jobs or any
      * loop object. The closing timer covers a notification observed before the
@@ -198,7 +285,16 @@ static void unlink_executor(knurl_executor *e)
     if (*p == e)
         *p = e->next;
     e->linked = 0;
-    --e->loop->impl->executor_count;
+    if (!e->config.auth_pool)
+        --e->loop->impl->executor_count;
+    else if (e->loop->impl->auth_executor == e)
+        e->loop->impl->auth_executor = NULL;
+    else if (e->loop->impl->mail_executor == e)
+        e->loop->impl->mail_executor = NULL;
+    else if (e->loop->impl->oidc_executor == e)
+        e->loop->impl->oidc_executor = NULL;
+    else if (e->loop->impl->oauth2_executor == e)
+        e->loop->impl->oauth2_executor = NULL;
 }
 static void release_executor(knurl_executor *e)
 {
@@ -211,6 +307,7 @@ static void release_executor(knurl_executor *e)
             close(e->notify[i]);
     }
     (void)pthread_mutex_destroy(&e->queue_lock);
+    (void)pthread_cond_destroy(&e->ready);
     if (e->exposed && e->config.retired != NULL)
         e->config.retired(e->config.userdata);
     free(e);
@@ -265,7 +362,8 @@ static void acknowledge_queued(knurl_job *job)
         job->queue_next = NULL;
         /* Balance a queued notification when available. A worker that already
          * reserved the token simply observes an empty queue. */
-        (void)read(e->work[0], &byte, 1);
+        if (job->config.serial_key == NULL)
+            (void)read(e->work[0], &byte, 1);
         job->work_status = KNURL_CANCELLED;
         (void)knurl_loop_monotonic(&job->finished, NULL);
         __atomic_store_n(&job->done, 1, __ATOMIC_RELEASE);
@@ -335,6 +433,9 @@ static void drain(knurl_executor *e)
     }
     if (__atomic_load_n(&e->closing, __ATOMIC_ACQUIRE) && e->count == 0 &&
         __atomic_load_n(&e->live, __ATOMIC_ACQUIRE) == 0) {
+        if (e->stop_error.status != KNURL_OK &&
+            e->loop->impl->failure.status == KNURL_OK)
+            e->loop->impl->failure = e->stop_error;
         e->finishing = 1;
         unlink_executor(e);
         knurl_watch_cancel(e->watch);
@@ -403,7 +504,8 @@ knurl_status knurl_executor_new(knurl_server *server,
         return status;
     if (!loop->impl->accepting || loop->impl->executor_stopping)
         return fail(error, KNURL_STATE, "worker is stopping");
-    if (loop->impl->executor_count >= KNURL_EXECUTOR_MAX_POOLS)
+    if ((config == NULL || !config->auth_pool) &&
+        loop->impl->executor_count >= KNURL_EXECUTOR_MAX_POOLS)
         return fail(error, KNURL_LIMIT, "worker executor pool budget is full");
     knurl_executor_config_init(&defaults);
     if (config != NULL)
@@ -433,6 +535,12 @@ knurl_status knurl_executor_new(knurl_server *server,
         free(e);
         return fail(error, KNURL_IO, "initializing native queue lock");
     }
+    code = pthread_cond_init(&e->ready, NULL);
+    if (code != 0) {
+        (void)pthread_mutex_destroy(&e->queue_lock);
+        free(e);
+        return fail(error, KNURL_IO, "initializing native startup condition");
+    }
     if (!pipe_new(e->work) || !pipe_new(e->notify)) {
         release_executor(e);
         return fail(error, KNURL_IO, "creating bounded native wake pipes");
@@ -455,7 +563,8 @@ knurl_status knurl_executor_new(knurl_server *server,
     e->next = loop->impl->executors;
     loop->impl->executors = e;
     e->linked = 1;
-    ++loop->impl->executor_count;
+    if (!defaults.auth_pool)
+        ++loop->impl->executor_count;
     code = pthread_attr_init(&attributes);
     if (code == 0) {
         code =
@@ -475,6 +584,21 @@ knurl_status knurl_executor_new(knurl_server *server,
     if (code != 0) {
         knurl_executor_close(e, NULL);
         return fail(error, KNURL_IO, "starting post-fork native threads");
+    }
+    if (defaults.on_thread_start != NULL) {
+        /* Hook-enabled pools are constructed as part of worker startup. */
+        (void)pthread_mutex_lock(&e->queue_lock);
+        while (e->initialized < defaults.threads &&
+               e->start_error.status == KNURL_OK)
+            (void)pthread_cond_wait(&e->ready, &e->queue_lock);
+        status = e->start_error.status;
+        if (status != KNURL_OK && error != NULL)
+            *error = e->start_error;
+        (void)pthread_mutex_unlock(&e->queue_lock);
+        if (status != KNURL_OK) {
+            knurl_executor_close(e, NULL);
+            return status;
+        }
     }
     e->exposed = 1;
     *out = e;
@@ -509,6 +633,14 @@ knurl_status knurl_executor_submit(knurl_executor *e,
     if (e->count >= e->config.max_jobs) {
         knurl_error_clear(error);
         return KNURL_AGAIN;
+    }
+    if (config->serial_key != NULL) {
+        size_t count = 0, limit = (e->config.max_jobs + 1) / 2;
+        for (job = e->jobs; job != NULL; job = job->next)
+            if (same_key(&job->config, config) && ++count >= limit) {
+                knurl_error_clear(error);
+                return KNURL_AGAIN;
+            }
     }
     effective = *config;
     if (effective.timeout_ms == 0)

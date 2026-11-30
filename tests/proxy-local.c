@@ -34,7 +34,8 @@ static knurl_status invalid_error(const knurl_error *cause, int default_status,
 
 int main(void)
 {
-    knurl_proxy_local_response response;
+    struct knurl_proxy_local_response_impl response;
+    knurl_proxy_local_response view = knurl_proxy_local_view(&response);
     knurl_proxy_route_data route;
     knurl_error cause;
     knurl_error error;
@@ -47,30 +48,29 @@ int main(void)
     memset(oversized, 'x', KNURL_PROXY_LOCAL_BODY_LIMIT + 1u);
     memcpy(body, "abc", sizeof(body));
     knurl_proxy_local_init(&response);
-    PROXY_CHECK(knurl_proxy_local_respond(&response, 200, body, 3u, &error) ==
-                KNURL_OK);
+    PROXY_CHECK(view.respond(&view, 200, body, 3u, &error) == KNURL_OK);
     body[0] = 'z';
     PROXY_CHECK(response.body_length == 3u &&
                 memcmp(response.body, "abc", 3u) == 0);
-    PROXY_CHECK(knurl_proxy_local_add_header(&response, "Set-Cookie", "a=1",
+    PROXY_CHECK(knurl_proxy_local_add_header(&view, "Set-Cookie", "a=1",
                                              &error) == KNURL_OK);
-    PROXY_CHECK(knurl_proxy_local_add_header(&response, "Set-Cookie", "b=2",
+    PROXY_CHECK(knurl_proxy_local_add_header(&view, "Set-Cookie", "b=2",
                                              &error) == KNURL_OK);
     PROXY_CHECK(response.headers.count == 2u);
-    PROXY_CHECK(knurl_proxy_local_respond(&response, 204, body, 1u, &error) ==
+    PROXY_CHECK(knurl_proxy_local_respond(&view, 204, body, 1u, &error) ==
                 KNURL_INVALID);
     PROXY_CHECK(response.failure == KNURL_INVALID);
     knurl_proxy_local_cleanup(&response);
 
     knurl_proxy_local_init(&response);
-    PROXY_CHECK(knurl_proxy_local_respond(&response, 200, oversized,
+    PROXY_CHECK(knurl_proxy_local_respond(&view, 200, oversized,
                                           KNURL_PROXY_LOCAL_BODY_LIMIT,
                                           &error) == KNURL_OK);
     PROXY_CHECK(response.body_length == KNURL_PROXY_LOCAL_BODY_LIMIT);
-    PROXY_CHECK(knurl_proxy_local_respond(&response, 200, oversized,
+    PROXY_CHECK(knurl_proxy_local_respond(&view, 200, oversized,
                                           KNURL_PROXY_LOCAL_BODY_LIMIT + 1u,
                                           &error) == KNURL_INVALID);
-    PROXY_CHECK(knurl_proxy_local_add_header(&response, "X-Bad", "x\r\ny",
+    PROXY_CHECK(knurl_proxy_local_add_header(&view, "X-Bad", "x\r\ny",
                                              &error) == KNURL_INVALID);
     knurl_proxy_local_cleanup(&response);
 
