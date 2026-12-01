@@ -6,6 +6,9 @@
 
 #include <stdlib.h>
 #include <string.h>
+#if defined(__linux__)
+#include <sys/epoll.h>
+#endif
 
 static knurl_status copy_buffer(struct kore_buf *buffer, knurl_owned_bytes *out,
                                 knurl_error *error)
@@ -237,6 +240,7 @@ void knurl_kore_response_progress(void *userdata, struct netbuf *buffer,
 int knurl_kore_response_release(void *userdata, struct http_request *native)
 {
     knurl_request *request;
+    knurl_status cause;
     (void)userdata;
     request = native->hdlr_extra;
     if (request == NULL || request->impl->response == NULL)
@@ -244,8 +248,11 @@ int knurl_kore_response_release(void *userdata, struct http_request *native)
     if (request->impl->response->impl->phase < KNURL_RESPONSE_COMPLETE) {
         request->impl->disconnect_side = KNURL_DISCONNECT_DOWNSTREAM;
         knurl_auth_disconnect(request);
-        knurl_kore_body_cancel(request, KNURL_IO);
-        (void)knurl_response_abort(request->impl->response, KNURL_IO, NULL);
+        /* Match the delivery path when the peer leaves after input ends. */
+        cause =
+            request->impl->outcome.body_complete ? KNURL_CANCELLED : KNURL_IO;
+        knurl_kore_body_cancel(request, cause);
+        (void)knurl_response_abort(request->impl->response, cause, NULL);
     }
     schedule(request->impl->response);
     return 0;
@@ -556,6 +563,17 @@ void knurl_kore_channels_stopping(struct knurl_runtime *runtime)
 void knurl_kore_response_body_end(knurl_request *request)
 {
     struct knurl_delivery *delivery;
+#if defined(__linux__)
+    struct http_request *native = request->impl->native;
+    struct connection *connection = native->owner;
+    /* A paused managed HTTPS request has no reader to notice TCP EOF.
+     * Keep FIN and write edges armed after the complete body. Cleartext
+     * and channel takeovers retain their own read-half-close behavior. */
+    if (connection != NULL && connection->state == CONN_STATE_ESTABLISHED &&
+        connection->tls != NULL && request->impl->channel == NULL)
+        kore_platform_event_schedule(
+            connection->fd, EPOLLOUT | EPOLLRDHUP | EPOLLET, 0, connection);
+#endif
     delivery = request->impl->response->impl->backend;
     if (request->impl->response->impl->phase == KNURL_RESPONSE_BUILDING)
         delivery->last_progress = kore_time_ms();

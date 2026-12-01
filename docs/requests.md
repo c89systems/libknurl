@@ -71,7 +71,12 @@ Successful EOF invokes `on_body_end` once; it means input completed, not that a
 reply drained. Truncation, disconnect, timeout and callback errors reach close
 without a false EOF. An incomplete managed body reports IO when its transport
 disconnects, regardless of whether the response queue or request release
-observes the disconnect first. Managed POST/PUT/PATCH require Content-Length or
+observes the disconnect first. On Linux, an HTTPS client that closes its TCP
+connection after sending a complete body cancels a deferred response and invokes
+`on_close` even before the server attempts a write. Use that callback to
+cancel any application task associated with the request.
+
+Managed POST/PUT/PATCH require Content-Length or
 HTTP/1.1 chunked framing; DELETE,
 PROPFIND and MKCOL permit an absent length. The managed method rules
 reject payload framing for GET/HEAD/OPTIONS/COPY/MOVE. Chunked delivery uses the

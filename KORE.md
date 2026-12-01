@@ -190,6 +190,21 @@ exact write-idle/deferred boundaries, disabled timers and incomplete input;
 `body-runtime.c` retains the wire checks for 408 and worker recovery. This is a
 Core adapter defect, not a pristine Kore defect.
 
+## Deferred HTTPS disconnect on Linux
+
+Pausing reads removed the epoll registration and restored only write readiness.
+A managed HTTPS request waiting to respond after body completion could miss the
+client's TCP FIN, leaving its close callback and application task pending.
+`src/kore_response.c` restores peer-close and edge-triggered write readiness
+once the managed TLS body is complete. Native request release reports
+`KNURL_CANCELLED` for a completed body, matching response delivery.
+
+`tests/tls-runtime.c` sends a complete POST, waits for its task to start, and
+closes the client TCP socket while the task gate is held. The original musl
+build timed out awaiting the close callback. The corrected build delivers one
+close notification and retires the cancelled task with the gate still held.
+A connected control receives its deferred response after the gate opens.
+
 ## WebDAV after-hook error replies
 
 I27: WebDAV's uncommitted-error fallback passed NULL as the Content-Type to

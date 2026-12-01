@@ -48,6 +48,12 @@ struct fixture {
     int material_again;
     int observed_tls_failures, observed_redirects;
     knurl_status material_outcome;
+#if defined(__linux__)
+    int deferred_notes[2], deferred_gate[2];
+    knurl_request *deferred_request;
+    knurl_task *deferred_task;
+    int deferred_closed, deferred_retired;
+#endif
 };
 
 struct material {
@@ -346,6 +352,112 @@ static knurl_status headers(knurl_request *request, knurl_request_plan *plan,
     return KNURL_OK;
 }
 
+#if defined(__linux__)
+static knurl_status deferred_work(knurl_task *task, void *userdata,
+                                  knurl_error *error)
+{
+    struct fixture *f = userdata;
+    struct pollfd gate;
+    char byte;
+    int ready;
+    (void)error;
+    gate.fd = f->deferred_gate[0];
+    gate.events = POLLIN;
+    if (write(f->deferred_notes[1], "s", 1) != 1)
+        return KNURL_IO;
+    while (!task->cancelled(task)) {
+        ready = poll(&gate, 1, 10);
+        if (ready > 0)
+            return read(gate.fd, &byte, 1) == 1 && byte == 'g' ? KNURL_OK
+                                                               : KNURL_IO;
+        if (ready < 0 && errno != EINTR)
+            return KNURL_IO;
+    }
+    return KNURL_CANCELLED;
+}
+
+static void deferred_retired(knurl_task *task, knurl_status status,
+                             const knurl_error *error, void *userdata)
+{
+    struct fixture *f = userdata;
+    knurl_bytes body = {"deferred", 8};
+    (void)error;
+    if (task != f->deferred_task)
+        f->failure = 1;
+    f->deferred_task = NULL;
+    if (++f->deferred_retired == 1) {
+        if (status != KNURL_CANCELLED || f->deferred_request != NULL)
+            f->failure = 1;
+    } else if (f->deferred_retired != 2 || status != KNURL_OK ||
+               f->deferred_request == NULL ||
+               knurl_response_bytes(knurl_request_response(f->deferred_request),
+                                    200, "text/plain", body,
+                                    NULL) != KNURL_OK) {
+        f->failure = 1;
+    }
+    if (write(f->deferred_notes[1], "r", 1) != 1)
+        f->failure = 1;
+}
+
+static void deferred_closed(knurl_request *request,
+                            const knurl_request_outcome *outcome,
+                            void *userdata)
+{
+    struct fixture *f = userdata;
+    if (request != f->deferred_request || !outcome->body_complete ||
+        outcome->body_cause != KNURL_OK)
+        f->failure = 1;
+    f->deferred_request = NULL;
+    if (++f->deferred_closed == 1) {
+        if (outcome->cause != KNURL_CANCELLED || outcome->response.committed ||
+            f->deferred_task == NULL)
+            f->failure = 1;
+        if (f->deferred_task != NULL &&
+            knurl_task_cancel(f->deferred_task, NULL) != KNURL_OK)
+            f->failure = 1;
+    } else if (f->deferred_closed != 2 || outcome->cause != KNURL_OK ||
+               !outcome->response.committed || f->deferred_task != NULL) {
+        f->failure = 1;
+    }
+    if (write(f->deferred_notes[1], "c", 1) != 1)
+        f->failure = 1;
+}
+
+static knurl_status deferred_body_end(knurl_request *request, void *userdata,
+                                      knurl_error *error)
+{
+    struct fixture *f = userdata;
+    knurl_task_config config;
+    knurl_bytes body;
+    if (!knurl_request_is_tls(request) || f->deferred_request != NULL ||
+        knurl_request_body_bytes(request, &body, error) != KNURL_OK ||
+        body.length != 4 || memcmp(body.data, "body", 4) != 0)
+        return KNURL_INVALID;
+    f->deferred_request = request;
+    knurl_task_config_init(&config);
+    config.work = deferred_work;
+    config.retired = deferred_retired;
+    config.userdata = f;
+    config.timeout_disabled = 1;
+    return knurl_server_submit_application_task(
+        knurl_request_server(request), &config, &f->deferred_task, error);
+}
+
+static knurl_status deferred_headers(knurl_request *request,
+                                     knurl_request_plan *plan, void *userdata,
+                                     knurl_error *error)
+{
+    (void)request;
+    (void)error;
+    knurl_body_policy_init_buffered(&plan->body);
+    plan->body.max_bytes.low = 4;
+    plan->on_body_end = deferred_body_end;
+    plan->on_close = deferred_closed;
+    plan->userdata = userdata;
+    return KNURL_OK;
+}
+#endif
+
 static void observe(knurl_server *server, const knurl_observation *event,
                     void *data)
 {
@@ -387,6 +499,11 @@ static knurl_status handler(knurl_request *request, knurl_reply *reply,
         return KNURL_INVALID;
     if (request->path(request).length == 5 &&
         memcmp(request->path(request).data, "/stop", 5) == 0) {
+#if defined(__linux__)
+        if (fixture->version == TLS1_2_VERSION &&
+            (fixture->deferred_closed != 2 || fixture->deferred_retired != 2))
+            return KNURL_INVALID;
+#endif
         if (fixture->failure || fixture->tunnel_closed != 1)
             return KNURL_INVALID;
         (void)knurl_server_request_stop(request->server(request), NULL);
@@ -634,6 +751,62 @@ static int tunnel_client(struct fixture *fixture)
     return 0;
 }
 
+#if defined(__linux__)
+static int deferred_note(struct fixture *f, char expected)
+{
+    struct pollfd note;
+    char byte;
+    note.fd = f->deferred_notes[0];
+    note.events = POLLIN;
+    CHECK(poll(&note, 1, 1500) == 1);
+    CHECK(read(note.fd, &byte, 1) == 1 && byte == expected);
+    return 0;
+}
+
+static int deferred_client(struct fixture *f, int abandon)
+{
+    static const char request[] =
+        "POST /deferred HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n"
+        "Content-Length: 4\r\n\r\nbody";
+    SSL_CTX *ctx = NULL;
+    SSL *ssl;
+    char reply[512], *body;
+    size_t used = 0;
+    int fd = -1, count;
+    /* TLS 1.2 exchanges session tickets during the handshake. No unread
+     * post-handshake records should turn the closing socket into a reset. */
+    ssl = connection(f, 1, "localhost", 0, TLS1_2_VERSION, &fd, &ctx);
+    CHECK(ssl != NULL && SSL_connect(ssl) == 1);
+    CHECK(SSL_write(ssl, request, sizeof(request) - 1) == sizeof(request) - 1);
+    CHECK(deferred_note(f, 's') == 0);
+    if (!abandon) {
+        CHECK(exchange(f, 1, "localhost", 0, TLS1_2_VERSION, "localhost", "/",
+                       "\r\n\r\nsecure") == 0);
+        CHECK(write(f->deferred_gate[1], "g", 1) == 1);
+        while (used < sizeof(reply) - 1 &&
+               (count = SSL_read(ssl, reply + used,
+                                 (int)(sizeof(reply) - used - 1))) > 0)
+            used += (size_t)count;
+        reply[used] = 0;
+        body = strstr(reply, "\r\n\r\n");
+        CHECK(strncmp(reply, "HTTP/1.1 200 ", 13) == 0 && body != NULL &&
+              strcmp(body + 4, "deferred") == 0);
+    }
+    SSL_free(ssl);
+    SSL_CTX_free(ctx);
+    CHECK(close(fd) == 0);
+    if (abandon) {
+        if (deferred_note(f, 'c') != 0 || deferred_note(f, 'r') != 0) {
+            (void)write(f->deferred_gate[1], "g", 1);
+            return 1;
+        }
+    } else {
+        CHECK(deferred_note(f, 'r') == 0 && deferred_note(f, 'c') == 0);
+    }
+    return 0;
+}
+#endif
+
 static int handshake_deadline(struct fixture *fixture)
 {
     static const unsigned char prefix[] = {22, 3, 1, 1, 0};
@@ -705,6 +878,12 @@ static int client(struct fixture *fixture)
                    "400 ") == 0);
     CHECK(handshake_deadline(fixture) == 0);
     CHECK(tunnel_client(fixture) == 0);
+#if defined(__linux__)
+    if (fixture->version == TLS1_2_VERSION) {
+        CHECK(deferred_client(fixture, 1) == 0);
+        CHECK(deferred_client(fixture, 0) == 0);
+    }
+#endif
     CHECK(exchange(fixture, 0, NULL, 0, 0, "localhost", "/stop",
                    "\r\n\r\nclear") == 0);
     return 0;
@@ -941,6 +1120,10 @@ static int run(struct fixture *fixture)
     config.listeners = listeners;
     config.listener_count = 7;
     config.workers.count = 1;
+#if defined(__linux__)
+    if (fixture->version == TLS1_2_VERSION)
+        config.timeouts.deferred_response.disabled = 1;
+#endif
     config.workers.affinity_disabled = config.http.backend_quiet = 1;
     config.http.server_header = "vectis-header-fixture";
     config.http.hsts_max_age_seconds = 997;
@@ -1041,6 +1224,19 @@ static int run(struct fixture *fixture)
     route.userdata = fixture;
     CHECK(knurl_router_route(server->router(server), &route, NULL, &error) ==
           KNURL_OK);
+#if defined(__linux__)
+    if (fixture->version == TLS1_2_VERSION) {
+        CHECK(pipe(fixture->deferred_notes) == 0 &&
+              pipe(fixture->deferred_gate) == 0);
+        knurl_route_config_init(&route);
+        route.path = "/deferred";
+        route.method = KNURL_HTTP_POST;
+        route.on_headers = deferred_headers;
+        route.userdata = fixture;
+        CHECK(knurl_router_route(server->router(server), &route, NULL,
+                                 &error) == KNURL_OK);
+    }
+#endif
     knurl_route_config_init(&route);
     route.path = "^/";
     route.path_kind = KNURL_PATH_REGEX;
@@ -1061,6 +1257,14 @@ static int run(struct fixture *fixture)
     CHECK(borrowed.resets == 2 && borrowed.closes == 0);
     CHECK(server->destroy(server, &error) == KNURL_OK);
     CHECK(borrowed.closes == 0);
+#if defined(__linux__)
+    if (fixture->version == TLS1_2_VERSION) {
+        CHECK(close(fixture->deferred_notes[0]) == 0 &&
+              close(fixture->deferred_notes[1]) == 0 &&
+              close(fixture->deferred_gate[0]) == 0 &&
+              close(fixture->deferred_gate[1]) == 0);
+    }
+#endif
     return 0;
 }
 
