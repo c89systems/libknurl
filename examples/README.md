@@ -4,11 +4,11 @@ libknurl is a C89 HTTP server library with a public C API and a
 [Kore](https://kore.io/) backend. This SDK provides public headers, static/shared
 libraries, CMake/pkg-config metadata and a foreground HTTP server example.
 
-Supply matching external SDKs for cpkt, LoneJSON and pslog. The exact versions,
-target and archive hashes appear in `DEPENDENCIES`; `BACKEND` records Kore's
-revision and applied patch hashes. Provider libraries are not bundled here.
+Supply compatible external SDKs for cpkt, LoneJSON and pslog. The build-input
+versions, target and archive hashes appear in `DEPENDENCIES`. `BACKEND` records
+Kore's revision and applied patch hashes.
 
-CMake consumers use `find_package(knurl CONFIG REQUIRED COMPONENTS shared)`
+CMake consumers use `find_package(knurl 0.4.0 CONFIG REQUIRED COMPONENTS shared)`
 and link `knurl::shared`; use `static` and `knurl::static` for archive linkage.
 Add this prefix and the provider prefixes to CMake's selected-target search
 paths. Public headers compile as C89 and C++98. JSON, XML and pslog integration

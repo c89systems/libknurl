@@ -18,18 +18,26 @@ normalized. Static archives and Linux shared libraries omit debug sections;
 Darwin debug-map object names are relative at link time; the packager does not
 post-mutate installed dylibs.
 
-libknurl uses shared-library ABI 0. Build consumers against the public
-headers and dependency SDKs for the selected release. Linux uses SONAME
+libknurl uses shared-library ABI 0. Linux uses SONAME
 `libknurl.so.0`. Darwin uses install name `@rpath/libknurl.0.dylib` and
 compatibility and current versions of `0.0.0`. Those Mach-O versions track
 ABI independently of the product version. Package verification checks the
 installed library metadata.
 
-Dependency SDKs are external: cpkt 0.8.0, LoneJSON 0.50.0 and pslog 0.13.0. The
-selected SDK hashes and linked cpkt component versions appear in `DEPENDENCIES`.
-LoneJSON 0.50.0 retains 0.49.0's shared-library ABI 29. Rebuild Core and downstream
-consumers together against these headers;
-0.47.0/0.48.0 binaries are not a compatible runtime substitute.
+For CMake discovery, request the oldest libknurl release whose API your
+application uses, for example `find_package(knurl 0.4.0 CONFIG REQUIRED
+COMPONENTS shared)`. This SDK line accepts baselines from 0.4.0 through
+the installed version. CMake also supports `EXACT` and capped version
+ranges, for example `0.4.0...<0.6.0`. Advance the compatibility floor when
+a breaking C SDK release ends the current span. Shared-library ABI versions
+track binary compatibility independently.
+
+Release builds use external SDKs for cpkt 0.8.0, LoneJSON 0.51.0 and pslog 0.13.0.
+The selected SDK hashes and linked cpkt component versions appear in `DEPENDENCIES`.
+Core and installed consumer metadata request compatible baselines of cpkt
+0.8.0, zlib 1.3.2, LoneJSON 0.50.0 and pslog 0.13.0. The dependency
+packages determine which versions meet those baselines. LoneJSON 0.51.0 ships
+shared-library ABI 29, which shared consumers of this build need at runtime.
 Provider libraries are not copied into this archive. Static consumers need their
 archive closure; shared consumers need the matching runtime libraries. The
 pkg-config metadata declares that closure so selected-target linking resolves it
@@ -47,8 +55,9 @@ packages. The SDK carries the [runner manual](knurl.md) as a Markdown file.
 `make sdk-verify TARGET=<target> CONFIG=<configuration>` reads the existing
 archive, checks its checksum/inventory, metadata, licenses, architecture, ABI
 identity, private-path/instrumentation exclusions and public export boundary.
-It relocates the extracted SDK and builds the shipped example four ways:
-CMake/pkg-config with static/shared linkage. GNU/musl x86_64 consumers execute
+It relocates the extracted SDK, checks CMake baseline, range and exact
+selection, and builds the shipped example four ways with CMake/pkg-config and
+static/shared linkage. GNU/musl x86_64 consumers execute
 `--check`; the other targets supply compile/link and target-format inspection.
 The example runs a real foreground HTTP server on 127.0.0.1:8080 without that
 option. `knurl.sdk-package` is the short CTest gate for reproducibility under a

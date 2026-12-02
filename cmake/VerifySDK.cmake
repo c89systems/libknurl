@@ -198,6 +198,10 @@ foreach(library "${shared}" "${prefix}/lib/libknurl.a")
 endforeach()
 run("${CMAKE_COMMAND}" "-DNM=${SDK_NM}" "-DLIBRARY=${shared}" "-DPLATFORM=${SDK_PLATFORM}"
   -P "${root}/tests/PublicBoundary.cmake")
+run("${CMAKE_COMMAND}" -S "${root}/tests/package-version" -B "${work}/package-version" -G Ninja
+  "-DCMAKE_TOOLCHAIN_FILE=${SDK_TOOLCHAIN}" "-DKNURL_TARGET=${SDK_TARGET}"
+  "-DKNURL_PREFIX=${prefix}" "-DKNURL_SDK_ROOT=${SDK_PROVIDERS}"
+  "-DKNURL_VERSION=${SDK_VERSION}" "-DKNURL_COMPATIBLE_SINCE=${SDK_COMPATIBLE_SINCE}")
 set(pc_path "${prefix}/lib/pkgconfig:${SDK_PROVIDERS}/cpkt/lib/pkgconfig:${SDK_PROVIDERS}/lonejson/lib/pkgconfig:${SDK_PROVIDERS}/pslog/lib/pkgconfig")
 foreach(discovery cmake pkgconfig)
   foreach(variant static shared)

@@ -123,8 +123,9 @@ knurl_embed(knurl_objects curl_core_source lua/curl-core.lua)
 knurl_embed(knurl_objects curl_source lua/curl.lua)
 knurl_embed(knurl_objects smtp_source lua/knurl/smtp.lua)
 knurl_c89(knurl_objects)
-# ABI 0 is retained for 0.2.0.
 set(KNURL_ABI_VERSION 0)
+# Oldest release supported by the current public C SDK.
+set(KNURL_COMPATIBLE_SINCE 0.4.0)
 foreach(variant static shared)
   string(TOUPPER "${variant}" kind)
   add_library(knurl_${variant} ${kind} $<TARGET_OBJECTS:knurl_objects> $<TARGET_OBJECTS:knurl_kore>)
@@ -139,19 +140,16 @@ foreach(variant static shared)
     ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR} LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR})
 endforeach()
 target_link_libraries(knurl_shared PRIVATE cpkt::openssl_ssl_shared cpkt::curl_shared
-  cpkt::libxml2_shared pslog::pslog_shared Threads::Threads)
-target_link_libraries(knurl_shared PUBLIC lonejson::lonejson)
-target_link_libraries(knurl_shared PRIVATE cpkt::zlib_shared)
-target_link_libraries(knurl_shared INTERFACE "$<LINK_ONLY:pslog::pslog_shared>")
+  cpkt::libxml2_shared cpkt::zlib_shared Threads::Threads
+  PUBLIC lonejson::lonejson pslog::pslog_shared)
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   target_link_options(knurl_shared PRIVATE -Wl,--no-undefined)
 elseif(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
   target_link_options(knurl_shared PRIVATE "LINKER:-oso_prefix,${CMAKE_BINARY_DIR}/")
 endif()
 target_link_libraries(knurl_static PRIVATE OpenSSL::SSL CURL::libcurl LibXml2::LibXml2
-  pslog::pslog_static Threads::Threads)
-target_link_libraries(knurl_static PUBLIC lonejson::lonejson_static)
-target_link_libraries(knurl_static PRIVATE ZLIB::ZLIB)
+  Threads::Threads ZLIB::ZLIB
+  PUBLIC lonejson::lonejson_static pslog::pslog_static)
 set(knurl_core_headers include/knurl/mmdb.h include/knurl/common.h include/knurl/auth.h include/knurl/input.h include/knurl/http.h include/knurl/knurl.h
   include/knurl/io.h include/knurl/reply.h include/knurl/tls.h include/knurl/lua_source.h
   include/knurl/server.h include/knurl/log.h include/knurl/pslog.h include/knurl/openapi.h include/knurl/router.h include/knurl/request.h include/knurl/kore.h
@@ -172,7 +170,9 @@ install(EXPORT knurlTargets NAMESPACE knurl:: DESTINATION ${CMAKE_INSTALL_LIBDIR
 configure_package_config_file(cmake/knurlConfig.cmake.in "${CMAKE_CURRENT_BINARY_DIR}/knurlConfig.cmake"
   INSTALL_DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/knurl)
 write_basic_package_version_file("${CMAKE_CURRENT_BINARY_DIR}/knurlConfigVersion.cmake"
-  VERSION ${PROJECT_VERSION} COMPATIBILITY ExactVersion)
+  VERSION ${PROJECT_VERSION} COMPATIBILITY AnyNewerVersion)
+file(READ "${CMAKE_CURRENT_BINARY_DIR}/knurlConfigVersion.cmake" knurl_standard_version_check)
+configure_file(cmake/knurlConfigVersion.cmake.in "${CMAKE_CURRENT_BINARY_DIR}/knurlConfigVersion.cmake" @ONLY)
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/knurlConfig.cmake"
   "${CMAKE_CURRENT_BINARY_DIR}/knurlConfigVersion.cmake" DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/knurl)
 configure_file(cmake/knurl.pc.in "${CMAKE_CURRENT_BINARY_DIR}/knurl.pc" @ONLY)
@@ -192,7 +192,11 @@ if(KNURL_BUILD_BINARY AND NOT KNURL_TARGET IN_LIST knurl_runner_targets)
   message(FATAL_ERROR "The knurl runner targets are ${knurl_runner_targets}")
 endif()
 if(KNURL_BUILD_LUA OR KNURL_BUILD_BINARY)
-  find_package(Lua 5.5.1 EXACT CONFIG REQUIRED)
+  find_package(Lua 5.5.1...<5.6 CONFIG REQUIRED)
+  # Older provider version files only test the range's lower endpoint.
+  if(NOT Lua_VERSION VERSION_LESS 5.6)
+    message(FATAL_ERROR "The loadable module and runner require the Lua 5.5 ABI")
+  endif()
   add_subdirectory(lua)
 endif()
 if(KNURL_BUILD_BINARY)
@@ -811,7 +815,7 @@ if(BUILD_TESTING)
   knurl_local_runtime(knurl_foundation)
   add_test(NAME knurl.foundation COMMAND knurl_foundation)
   add_executable(knurl_headers_cpp tests/headers.cpp)
-  target_link_libraries(knurl_headers_cpp PRIVATE knurl::shared pslog::pslog_shared)
+  target_link_libraries(knurl_headers_cpp PRIVATE knurl::shared)
   set_target_properties(knurl_headers_cpp PROPERTIES CXX_STANDARD 98 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
   target_compile_options(knurl_headers_cpp PRIVATE -Wall -Wextra -Wpedantic -Werror)
   knurl_local_runtime(knurl_headers_cpp)

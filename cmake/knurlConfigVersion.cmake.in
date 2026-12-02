@@ -1,0 +1,10 @@
+# Untagged development builds use 0.0.0 for their local package identity.
+if(NOT "${PACKAGE_FIND_VERSION}" STREQUAL "" AND NOT "@PROJECT_VERSION@" STREQUAL "0.0.0" AND
+    PACKAGE_FIND_VERSION VERSION_LESS "@KNURL_COMPATIBLE_SINCE@")
+  set(PACKAGE_VERSION "@PROJECT_VERSION@")
+  set(PACKAGE_VERSION_COMPATIBLE FALSE)
+  set(PACKAGE_VERSION_EXACT FALSE)
+  return()
+endif()
+
+@knurl_standard_version_check@
