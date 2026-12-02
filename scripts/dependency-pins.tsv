@@ -6,13 +6,13 @@ sdk	cpkt	0.8.0	aarch64-linux-musl	533e75c266416a721bad6dd50126d25575c776e663b8d3
 sdk	cpkt	0.8.0	armhf-linux-gnu	4066a6fba75cc48baead943431be0b6fb55a290a48ed8b1405f9e068de5e10d0	https://github.com/c89systems/cpkt/releases/download/v0.8.0/cpkt-0.8.0-armhf-linux-gnu.tar.gz
 sdk	cpkt	0.8.0	armhf-linux-musl	f0412151082a3e99f141dd19f0a8040ba1c507695f6df270e72aa4b62e2c58c5	https://github.com/c89systems/cpkt/releases/download/v0.8.0/cpkt-0.8.0-armhf-linux-musl.tar.gz
 sdk	cpkt	0.8.0	arm64-apple-darwin	25e912cf05614810de3c4d8afbde0bad9dd9033a87443256aef6073f1a432b62	https://github.com/c89systems/cpkt/releases/download/v0.8.0/cpkt-0.8.0-arm64-apple-darwin.tar.gz
-sdk	lonejson	0.51.0	x86_64-linux-gnu	6bf83cef42a5c91001fbb65a2d162b967817b488110c55afc8ac49950b7df23f	https://github.com/c89systems/lonejson/releases/download/v0.51.0/liblonejson-0.51.0-x86_64-linux-gnu.tar.gz
-sdk	lonejson	0.51.0	x86_64-linux-musl	25281761901b7a37f07c9c52a87c577d2836f12660612a9a6c75e2778cbf8a84	https://github.com/c89systems/lonejson/releases/download/v0.51.0/liblonejson-0.51.0-x86_64-linux-musl.tar.gz
-sdk	lonejson	0.51.0	aarch64-linux-gnu	e15df8627289a007489967ade0f619347c18f17b27b89aa71a3516db59334f07	https://github.com/c89systems/lonejson/releases/download/v0.51.0/liblonejson-0.51.0-aarch64-linux-gnu.tar.gz
-sdk	lonejson	0.51.0	aarch64-linux-musl	a443d1b205aba0ee864cdb7789ff1844b6b891e8e0d457c43979f3f6deb972f8	https://github.com/c89systems/lonejson/releases/download/v0.51.0/liblonejson-0.51.0-aarch64-linux-musl.tar.gz
-sdk	lonejson	0.51.0	armhf-linux-gnu	51eb670aa4c5838cd6eeae721e588cff4eab59860bb561218973dc151fcc70ee	https://github.com/c89systems/lonejson/releases/download/v0.51.0/liblonejson-0.51.0-armhf-linux-gnu.tar.gz
-sdk	lonejson	0.51.0	armhf-linux-musl	38ea09abf11ff9d5ed112835f3a3b9c8852377c88cef2eacfe5ac0ecba398e78	https://github.com/c89systems/lonejson/releases/download/v0.51.0/liblonejson-0.51.0-armhf-linux-musl.tar.gz
-sdk	lonejson	0.51.0	arm64-apple-darwin	2d27ad075f7431c08905be6cef24c642a59f2d7dc032547ff97c3c6c2985165c	https://github.com/c89systems/lonejson/releases/download/v0.51.0/liblonejson-0.51.0-arm64-apple-darwin.tar.gz
+sdk	lonejson	0.52.0	x86_64-linux-gnu	027df3144203d42a9a46636d8979742d4c5dc48885a40545df5c3c8f874bf74e	https://github.com/c89systems/lonejson/releases/download/v0.52.0/liblonejson-0.52.0-x86_64-linux-gnu.tar.gz
+sdk	lonejson	0.52.0	x86_64-linux-musl	677dc4cd1ce94f44e96b6137ebf4191f979193d754e374da8e3bb1d0869efeab	https://github.com/c89systems/lonejson/releases/download/v0.52.0/liblonejson-0.52.0-x86_64-linux-musl.tar.gz
+sdk	lonejson	0.52.0	aarch64-linux-gnu	30bf2990cc8c605c789aa18dc51d3b47b73d5dc8b95307d0dbe815eac5b578fd	https://github.com/c89systems/lonejson/releases/download/v0.52.0/liblonejson-0.52.0-aarch64-linux-gnu.tar.gz
+sdk	lonejson	0.52.0	aarch64-linux-musl	f6f8f158f813e701b09f655307f6322bffafbe297ea5a1c3f0650aeb52c6cb45	https://github.com/c89systems/lonejson/releases/download/v0.52.0/liblonejson-0.52.0-aarch64-linux-musl.tar.gz
+sdk	lonejson	0.52.0	armhf-linux-gnu	9fe955a3bcb11d168047df88281fb1e9f9c45bb3967618fc1703408ec8a12135	https://github.com/c89systems/lonejson/releases/download/v0.52.0/liblonejson-0.52.0-armhf-linux-gnu.tar.gz
+sdk	lonejson	0.52.0	armhf-linux-musl	b9a9d13d4f734cf3f54d22ce283f7a3830fc5767129c605d8139bcf66a3c9108	https://github.com/c89systems/lonejson/releases/download/v0.52.0/liblonejson-0.52.0-armhf-linux-musl.tar.gz
+sdk	lonejson	0.52.0	arm64-apple-darwin	0a480ec6c4703e37f6371725e481f925d2841f5d2316d166a6c50e223032ed9e	https://github.com/c89systems/lonejson/releases/download/v0.52.0/liblonejson-0.52.0-arm64-apple-darwin.tar.gz
 sdk	pslog	0.13.0	x86_64-linux-gnu	3fa68da666c70470f0f09041b05561f807cd241fae30421410033932d2b8c1c4	https://github.com/c89systems/libpslog/releases/download/v0.13.0/libpslog-0.13.0-x86_64-linux-gnu.tar.gz
 sdk	pslog	0.13.0	x86_64-linux-musl	c195881181b1cbe08acb705ab91a8cd0e8cabe470c9fdb391b40820529836f80	https://github.com/c89systems/libpslog/releases/download/v0.13.0/libpslog-0.13.0-x86_64-linux-musl.tar.gz
 sdk	pslog	0.13.0	aarch64-linux-gnu	d15b172c076324c05d7596cb7b01ba036c2d1aeb0eb7264bd4e77cc6c103c71f	https://github.com/c89systems/libpslog/releases/download/v0.13.0/libpslog-0.13.0-aarch64-linux-gnu.tar.gz
@@ -21,4 +21,4 @@ sdk	pslog	0.13.0	armhf-linux-gnu	55bfb03089697d01abfad14bb631c6cc69bfc361f09e8e0
 sdk	pslog	0.13.0	armhf-linux-musl	5ba1d3c16f864a3c6010ece642b6ecaa85273c2ba282d72856c9e7af6ac6320e	https://github.com/c89systems/libpslog/releases/download/v0.13.0/libpslog-0.13.0-armhf-linux-musl.tar.gz
 sdk	pslog	0.13.0	arm64-apple-darwin	7f3b8e89f7f1a3ac27d47cb92aa68c4989ed4c8cdb51c80c81692412ba75cacb	https://github.com/c89systems/libpslog/releases/download/v0.13.0/libpslog-0.13.0-arm64-apple-darwin.tar.gz
 lua	pslog	0.13.0	all	d492e71ccb5b9f979e4cfbfd73c0ba87fc143698825167a5473edddc74e7248f	https://github.com/c89systems/libpslog/releases/download/v0.13.0/lua-pslog-0.13.0.tar.gz
-lua	lonejson	0.51.0	all	c7b8c5cffeeb51306a494216d0bd0574d8fc65ee769557f92d10d1e2cd41fa78	https://github.com/c89systems/lonejson/releases/download/v0.51.0/lonejson-lua-0.51.0.tar.gz
+lua	lonejson	0.52.0	all	530e08c005e82cab94929ef88f788dca11505ef8580c27e5f981925355eff577	https://github.com/c89systems/lonejson/releases/download/v0.52.0/lonejson-lua-0.52.0.tar.gz

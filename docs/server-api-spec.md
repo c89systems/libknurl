@@ -178,7 +178,7 @@ replacing the pristine revision and replaying/fixing the external patches.
 Compile owned C and the selected Kore backend with strict -std=c89. Public
 headers support C89/C++; dependency/private layouts stay private. Consume pinned
 released c89systems cpkt, LoneJSON and libpslog packages, preferring the newest
-compatible closure. Release builds pin cpkt 0.8.0, LoneJSON 0.51.0 and pslog 0.13.0.
+compatible closure. Release builds pin cpkt 0.8.0, LoneJSON 0.52.0 and pslog 0.13.0.
 The build and consumer interfaces request compatible SDK versions as described
 in the [SDK guide](sdk.md).
 cpkt provides OpenSSL/curl/nghttp2/libxml2 and their native link closure. Unused

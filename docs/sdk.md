@@ -32,11 +32,11 @@ ranges, for example `0.4.0...<0.6.0`. Advance the compatibility floor when
 a breaking C SDK release ends the current span. Shared-library ABI versions
 track binary compatibility independently.
 
-Release builds use external SDKs for cpkt 0.8.0, LoneJSON 0.51.0 and pslog 0.13.0.
+Release builds use external SDKs for cpkt 0.8.0, LoneJSON 0.52.0 and pslog 0.13.0.
 The selected SDK hashes and linked cpkt component versions appear in `DEPENDENCIES`.
 Core and installed consumer metadata request compatible baselines of cpkt
 0.8.0, zlib 1.3.2, LoneJSON 0.50.0 and pslog 0.13.0. The dependency
-packages determine which versions meet those baselines. LoneJSON 0.51.0 ships
+packages determine which versions meet those baselines. LoneJSON 0.52.0 ships
 shared-library ABI 29, which shared consumers of this build need at runtime.
 Provider libraries are not copied into this archive. Static consumers need their
 archive closure; shared consumers need the matching runtime libraries. The
