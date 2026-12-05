@@ -3,7 +3,6 @@ set -euo pipefail
 script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 repo_root=$(CDPATH= cd -- "$script_dir/.." && pwd)
 source "$script_dir/lifecycle/require-host-bash.sh"
-source "$script_dir/acquire-archive.sh"
 target=${1:-x86_64-linux-gnu}
 lua_sources=${2:-}
 if (( $# > 2 )) || [[ -n "$lua_sources" && "$lua_sources" != lua ]]; then
@@ -14,11 +13,10 @@ case "$target" in
   *) printf 'Unknown SDK target: %s\n' "$target" >&2; exit 2 ;;
 esac
 sdk_root="$repo_root/.cache/sdk/$target"
-archive_cache=${CPKT_DEPENDENCY_CACHE:-$repo_root/.cache/deps}
-for owned in "$sdk_root" "$archive_cache"; do
-  "${CMAKE:-cmake}" "-DKNURL_CHECK_PATH=$owned" -P "$repo_root/cmake/OwnedPaths.cmake"
-done
-mkdir -p "$sdk_root" "$archive_cache/archives/sha256" "$archive_cache/locks"
+archive_cache=$("${CMAKE:-cmake}" -DKNURL_RESOLVE_DEPENDENCY_CACHE=ON \
+  "-DKNURL_SOURCE_SMOKE_PARENT=${KNURL_SOURCE_SMOKE_PARENT:-}" -P "$repo_root/cmake/DependencyCache.cmake")
+"${CMAKE:-cmake}" "-DKNURL_CHECK_PATH=$sdk_root" -P "$repo_root/cmake/OwnedPaths.cmake"
+mkdir -p "$sdk_root"
 
 staging=
 manifest=$(mktemp "$sdk_root/.manifest.XXXXXXXX")
@@ -39,9 +37,8 @@ while IFS=$'\t' read -r kind name version pin_target digest url; do
     printf 'Invalid dependency pin: %s\n' "$name" >&2; exit 2;
   }
   "${CMAKE:-cmake}" "-DKNURL_CHECK_PATH=$prefix" -P "$repo_root/cmake/OwnedPaths.cmake"
-  knurl_acquire_archive "$url" "$digest" "$archive_cache" \
-    "${XDG_CACHE_HOME:-${HOME:?HOME is required}/.cache}/cpkt/deps"
-  archive="$archive_cache/archives/sha256/$digest/${url##*/}"
+  archive=$("${CMAKE:-cmake}" "-DURL=$url" "-DSHA256=$digest" "-DCACHE=$archive_cache" \
+    -P "$repo_root/cmake/AcquireArchive.cmake")
   if [[ ! -d "$prefix" || ! -f "$marker" || "$(cat "$marker")" != "$digest" ]]; then
     staging=$(mktemp -d "$sdk_root/.extract-$name.XXXXXXXX")
     tar -tzf "$archive" >"$staging/.entries"

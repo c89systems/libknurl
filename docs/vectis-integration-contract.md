@@ -1,8 +1,8 @@
 # Vectis integration boundary
 
-Product scope update (2026-11-15): executable and Lua results below are historical.
-Only the C library/SDK ships; the other sources are archived pending Luthrum.
-See [runtime direction](runtime-direction.md).
+The executable and Lua results below describe the historical Vectis extraction
+baseline. See [runtime direction](runtime-direction.md) for the current C SDK,
+standalone runner and source-built loadable Lua module.
 
 The [extraction contract](server-api-spec.md) is the sole normative product spec.
 Baseline: Vectis `6b1e263e0436687f68a7768ca55f4361a6e59e19`.

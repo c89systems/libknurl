@@ -1,6 +1,7 @@
 # make build prepares this database plus generated and dependency headers.
 CompileFlags:
   CompilationDatabase: build/debug
+  Add: [-fparse-all-comments]
 ---
 # Optional harness database, prepared by make fuzz-build.
 If:

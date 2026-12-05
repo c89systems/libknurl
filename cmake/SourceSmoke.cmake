@@ -1,6 +1,7 @@
 cmake_minimum_required(VERSION 3.24)
 get_filename_component(root "${CMAKE_CURRENT_LIST_DIR}/.." REALPATH)
 include("${root}/cmake/OwnedPaths.cmake")
+include("${root}/cmake/DependencyCache.cmake")
 include("${root}/cmake/Version.cmake")
 knurl_version("${root}" version)
 set(source "${root}/build/source-package/extracted/libknurl-${version}")
@@ -16,8 +17,10 @@ endif()
 find_program(MAKE make REQUIRED)
 set(target x86_64-linux-musl)
 set(build "${source}/build/${target}/release")
+knurl_dependency_cache(cache)
 execute_process(COMMAND "${CMAKE_COMMAND}" -E env --unset=MAKEFLAGS --unset=MFLAGS
-  --unset=MAKEOVERRIDES --unset=CPKT_DEPENDENCY_CACHE "${MAKE}" -C "${source}"
+  --unset=MAKEOVERRIDES "CPKT_DEPENDENCY_CACHE=${cache}" "KNURL_SOURCE_SMOKE_PARENT=${root}"
+  "${MAKE}" -C "${source}"
   configure "TARGET=${target}" CONFIG=release "BUILD_DIR=build/${target}/release"
   KNURL_BINARY=ON LUA_CONFIG=OFF CANDIDATE_VERSION= COMMAND_ERROR_IS_FATAL ANY)
 execute_process(COMMAND "${CMAKE_COMMAND}" --build "${build}" --parallel "${JOBS}"

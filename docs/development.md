@@ -54,10 +54,14 @@ make prepare-kore          # Source preparation only; no compiler or SDK acquisi
 make clean                 # Remove all local build/, dist/ and .cache/ state.
 ```
 
-`make build` reuses checksum-verified local archives or acquires missing released
-SDKs from c89systems. Once prepared, builds and tests are offline. SDKs have
-independent prefixes under `.cache/sdk/<target>/`; archives stay in this
-checkout's `.cache/`. Existing global cpkt archives may be read and copied.
+`make build` verifies dependency archives in the shared cpkt cache and
+downloads missing released SDKs from c89systems. The cache defaults to
+`$XDG_CACHE_HOME/cpkt/deps` or `$HOME/.cache/cpkt/deps`. Set
+`CPKT_DEPENDENCY_CACHE` to an absolute path under the checkout's `build/` or
+`.cache/` for a checkout-local cache. Source smoke uses the same archive cache.
+SDKs are extracted into independent prefixes under `.cache/sdk/<target>/`.
+Once prepared, builds and tests are offline. `make clean` preserves the
+shared cpkt cache.
 Each component SDK prefix must also be owned; symlinking a component to another
 checkout is rejected during preparation and Core configuration.
 Toolchain discovery is read-only; only explicit provisioning prepares compilers.

@@ -2,9 +2,9 @@
 set -euo pipefail
 root=$1 work=$2
 cmake "-DKNURL_CHECK_PATH=$work" -P "$root/cmake/OwnedPaths.cmake"
-source "$root/scripts/acquire-archive.sh"
+source "$root/scripts/lifecycle/cpkt-archive-cache.sh"
 rm -rf -- "$work"
-mkdir -p "$work/input" "$work/global"
+mkdir -p "$work/input"
 printf 'small archive fixture\n' >"$work/input/data"
 tar -czf "$work/archive.tar.gz" -C "$work/input" data
 : >"$work/requests"
@@ -25,30 +25,26 @@ requests() {
   count=$(wc -l <"$work/requests")
   [[ $count -eq $1 ]] || { printf 'Expected %s requests, got %s\n' "$1" "$count" >&2; exit 1; }
 }
-# Expected failures run in a separate Bash so the surrounding `if` does not
-# disable errexit inside the acquisition helper.
-try_acquire() {
-  bash -euo pipefail -c 'source "$1/scripts/acquire-archive.sh"; shift; knurl_acquire_archive "$@"' \
-    -- "$root" "$@"
+acquire() {
+  cmake "-DURL=$1" "-DSHA256=$2" "-DCACHE=$cache" -P "$root/cmake/AcquireArchive.cmake"
 }
-acquire() { try_acquire "$1" "$2" "$cache" "$work/global"; }
 requests 0
-acquire "$url/archive.tar.gz" "$digest"
+actual=$(acquire "$url/archive.tar.gz" "$digest")
+[[ "$actual" == "$destination" ]]
 cmp "$work/archive.tar.gz" "$destination"
 requests 1
-acquire "$url/archive.tar.gz" "$digest"
+actual=$(acquire "$url/archive.tar.gz" "$digest")
+[[ "$actual" == "$destination" ]]
 requests 1
-mv "$destination" "${destination%/*}/renamed.tar.gz"
-acquire "$url/archive.tar.gz" "$digest"
+renamed="${destination%/*}/renamed.tar.gz"
+mv "$destination" "$renamed"
+actual=$(acquire "$url/archive.tar.gz" "$digest")
+[[ "$actual" == "$renamed" && ! -e "$destination" ]]
 requests 1
-rm "${destination%/*}/renamed.tar.gz"
+rm "$renamed"
 printf 'corrupt\n' >"$destination"
 acquire "$url/archive.tar.gz" "$digest"
 cmp "$work/archive.tar.gz" "$destination"
-requests 2
-mkdir -p "$work/global/archives/sha256/$digest"
-cp "$destination" "$work/global/archives/sha256/$digest/archive.tar.gz"
-try_acquire "$url/archive.tar.gz" "$digest" "$work/global-hit" "$work/global"
 requests 2
 bad=0000000000000000000000000000000000000000000000000000000000000000
 reject() {
@@ -64,14 +60,13 @@ requests 3
 reject missing.tar.gz
 requests 4
 reject truncated.tar.gz
-# Read-only global inputs survive success and checksum failure unchanged.
-printf 'corrupt global\n' >"$work/global/archives/sha256/$digest/archive.tar.gz"
+printf 'borrowed archive\n' >"$work/borrowed"
+rm "$destination"
+ln -s "$work/borrowed" "$destination"
 before=$(wc -l <"$work/requests")
-if try_acquire "$url/archive.tar.gz" "$digest" "$work/bad-global" "$work/global" \
-    >"$work/rejected.log" 2>&1; then
-  printf 'Corrupt global archive was accepted\n' >&2; exit 1
+if acquire "$url/archive.tar.gz" "$digest" >"$work/rejected.log" 2>&1; then
+  printf 'Symlinked archive was accepted\n' >&2; exit 1
 fi
-[[ $(cat "$work/global/archives/sha256/$digest/archive.tar.gz") == 'corrupt global' ]]
-[[ -z $(find "$work/bad-global/archives/sha256/$digest" -type f -print -quit) ]]
+[[ -L "$destination" && $(cat "$work/borrowed") == 'borrowed archive' ]]
 requests "$before"
 printf 'Archive acquisition: miss, zero-request hits, corruption and failure cleanup passed\n'

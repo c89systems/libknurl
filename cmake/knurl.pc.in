@@ -8,4 +8,4 @@ Version: @PROJECT_VERSION@
 Libs: -L${libdir} -lknurl
 Libs.private: @CMAKE_THREAD_LIBS_INIT@
 Cflags: -I${includedir}
-Requires: cpkt-core >= @KNURL_CPKT_MIN_VERSION@, pslog >= @KNURL_PSLOG_MIN_VERSION@, lonejson >= @KNURL_LONEJSON_MIN_VERSION@, libcurl, openssl, libxml-2.0, libssh2, libnghttp2, zlib >= @KNURL_ZLIB_MIN_VERSION@
+Requires: cpkt-core >= @KNURL_CPKT_MIN_VERSION@, pslog >= @KNURL_PSLOG_MIN_VERSION@, lonejson >= @KNURL_LONEJSON_MIN_VERSION@, libcurl >= @KNURL_CURL_MIN_VERSION@, openssl >= @KNURL_OPENSSL_MIN_VERSION@, libxml-2.0 >= @KNURL_LIBXML2_MIN_VERSION@, libssh2 >= @KNURL_LIBSSH2_MIN_VERSION@, libnghttp2 >= @KNURL_NGHTTP2_MIN_VERSION@, zlib >= @KNURL_ZLIB_MIN_VERSION@

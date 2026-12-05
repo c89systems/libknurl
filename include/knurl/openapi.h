@@ -5,9 +5,9 @@
 extern "C" {
 #endif
 struct lonejson_map;
-/* Openapi schema. */
+/* Borrowed name and immutable LoneJSON map for an OpenAPI component. */
 typedef struct knurl_openapi_schema {
-    /* Name of this declaration, field or listed resource. */
+    /* Component name. NULL uses the map name, then "Anonymous". */
     const char *name;
     /* Immutable public LoneJSON map; retain it and child maps through router
      * destruction.
@@ -46,20 +46,17 @@ typedef struct knurl_openapi_route_doc {
     /* Allocated response-vector capacity; managed by builder helpers. */
     size_t response_capacity;
 } knurl_openapi_route_doc;
-/* Openapi document. */
+/* Metadata and output limit for a generated OpenAPI document. */
 typedef struct knurl_openapi_document {
     /* OpenAPI document title. */
     const char *title;
     /* Application API version string, not the OpenAPI specification version.
      */
     const char *version;
-    /* Maximum bytes for this operation; zero-inheritance/unlimited behavior is
-     * operation-specific.
-     */
+    /* Maximum serialized bytes. Zero adds no output ceiling. */
     size_t max_bytes;
 } knurl_openapi_document;
-/* Initialize openapi document with its documented defaults; call before
- * applying overrides.
+/* Initialize title "libknurl API", API version "0.0.0" and no output ceiling.
  */
 KNURL_API void knurl_openapi_document_init(knurl_openapi_document *);
 /* Initialize openapi route doc with its documented defaults; call before
@@ -68,9 +65,8 @@ KNURL_API void knurl_openapi_document_init(knurl_openapi_document *);
 KNURL_API void knurl_openapi_route_doc_init(knurl_openapi_route_doc *);
 /* Cleans the builder's response vector only; strings/maps remain borrowed. */
 KNURL_API void knurl_openapi_route_doc_cleanup(knurl_openapi_route_doc *);
-/* Build a borrowed name/map schema descriptor; caller retains the immutable
- * map.
- */
+/* Build a borrowed name/map descriptor. Keep the name until attachment and
+ * keep the immutable map and child maps alive through router destruction. */
 KNURL_API knurl_openapi_schema
 knurl_openapi_lonejson_schema(const char *, const struct lonejson_map *);
 /* Set a borrowed request schema on an annotation builder. */

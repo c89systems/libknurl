@@ -213,10 +213,9 @@ struct knurl_websocket_config;
 struct knurl_xml_config;
 struct lonejson;
 struct lonejson_schema_view;
-/* Library-owned request receiver. Pass this handle as the first
- * argument to its methods. Obtain it through the documented constructor or
- * borrowed accessor. Do not copy, initialize or modify the shell or impl.
- */
+/* Library-owned request receiver borrowed by callbacks and accessors.
+ * Pass the borrowed handle as the first argument to its methods. Keep the
+ * original shell and its implementation pointer intact. */
 struct knurl_request {
     /* Typed lookups: exact lexical conversion; EOF absent, INVALID duplicate
      * queries or out-of-bounds values, OVERFLOW unrepresentable numbers. */
@@ -262,21 +261,21 @@ struct knurl_request {
                              const struct lonejson_schema_view *,
                              const struct knurl_xml_config *, void *,
                              struct knurl_error *);
-    /* Completed BUFFERED/MATERIALIZED bodies only. Rewinds before and after,
-     * including failure. The caller initializes and cleans up mapped storage.
-     */
+    /* Parse a completed BUFFERED or MATERIALIZED body into caller-initialized
+     * mapped storage. Rewind before and after parsing, including failure.
+     * The caller cleans up the record, including partially parsed fields. */
     knurl_status (*json_into)(struct knurl_request *request,
                               const struct lonejson_schema_view *schema,
                               void *record, struct knurl_error *error);
-    /* Validate a completed body through LoneJSON; rewind before and after,
-     * including failure.
-     */
+    /* Validate a completed BUFFERED or MATERIALIZED body. Rewind before and
+     * after validation, including failure. NULL runtime selects a temporary
+     * runtime. */
     knurl_status (*json_validate)(struct knurl_request *request,
                                   struct lonejson *runtime,
                                   struct knurl_error *error);
-    /* Iterate a completed body using caller-owned item storage; rewind before
-     * and after. See knurl_json_array_each_source.
-     */
+    /* Iterate a completed body and rewind before and after, including failure.
+     * A NULL or empty selector chooses the root array. Each callback borrows
+     * the caller's reused item until it returns. */
     knurl_status (*json_array_each)(struct knurl_request *,
                                     const char *selector,
                                     const struct lonejson_schema_view *,

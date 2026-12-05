@@ -5,7 +5,8 @@ umbrella remains independent of LoneJSON declarations. CMake consumers link
 `knurl::shared` or `knurl::static`; both expose the matching public LoneJSON
 dependency. Its header and library come from the selected released SDK.
 
-The selected LoneJSON 0.52.0 SDK uses ABI 29. Record lifecycle calls
+Release builds use LoneJSON 0.53.0 with ABI 29. See the [SDK guide](sdk.md) for
+the consumer version floor and runtime requirements. Record lifecycle calls
 `lonejson_init`, `lonejson_reset` and `lonejson_cleanup` return a status and take
 an optional error output. Check initialization/reset before using records.
 Deep-map traversal grows checked heap workspaces; allocation failure leaves the

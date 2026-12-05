@@ -34,10 +34,10 @@ with the producer paths when changing the build layout.
 ## C and C++ comments
 
 Public declarations use ordinary C89 block comments (`/* ... */`) immediately
-above the declaration. Keep ownership, callback thread and lifetime, units,
-defaults, partial progress, and return values on the relevant function, type
-or field. Clangd shows these comments in hover and completion after it indexes
-the header in the including translation unit.
+above the declaration. The checked-in `.clangd` enables parsing ordinary
+comments for hover and completion. Keep ownership, callback thread and
+lifetime, units, defaults, partial progress, and return values on the relevant
+function, type or field.
 
 Check hover on a free function, receiver method, callback field, configuration
 field, enum value and opaque typedef. For example, inspect
@@ -63,6 +63,11 @@ does not establish that hover/completion contains comments; that requires real
 an editor. The [verification record](https://github.com/c89systems/libknurl/blob/trunk/docs/verification.md) reports those separately.
 `--tweaks=none` avoids the previously recorded clangd code-action self-test
 limitations; it does not disable parser diagnostics or the live LSP checks.
+
+For the codec and embedding interfaces, check that `knurl_json_schema_from_map`
+describes the borrowed map and the NULL runtime case. In the same translation
+unit, check `request->json_into` for ownership of partial records, and
+`knurl_lua_source_at` for the index, lifetime and byte-view contract.
 
 Archived Lua annotations are reference material for future Luthrum integration;
 they have no active editor build or installation contract.

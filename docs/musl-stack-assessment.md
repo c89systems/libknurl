@@ -1,7 +1,8 @@
 # Musl worker-stack assessment (2026-11-08)
 
-The Lua binding discussed below is now archived pending Luthrum. Its measurements
-remain historical evidence; see [runtime direction](runtime-direction.md).
+The measurements below describe the original Lua binding. See
+[runtime direction](runtime-direction.md) for the current runner and loadable
+module.
 
 This document records the historical diagnosis before the iterative mapper and
 Kore patch 0066. Both local corrections are now implemented; see

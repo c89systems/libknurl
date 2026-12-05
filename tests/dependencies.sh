@@ -6,23 +6,37 @@ source "$root/scripts/lifecycle/cpkt-archive-cache.sh"
 rm -rf -- "$work"
 owner="$work/owner"
 mkdir -p "$owner/scripts/lifecycle" "$owner/cmake" "$work/borrowed" "$work/fixture/include"
-cp "$root/scripts/deps.sh" "$root/scripts/acquire-archive.sh" "$owner/scripts/"
+cp "$root/scripts/deps.sh" "$owner/scripts/"
 cp "$root/scripts/lifecycle/require-host-bash.sh" "$root/scripts/lifecycle/cpkt-archive-cache.sh" "$owner/scripts/lifecycle/"
-cp "$root/cmake/OwnedPaths.cmake" "$owner/cmake/"
+cp "$root/cmake/"{OwnedPaths,DependencyCache,AcquireArchive}.cmake "$owner/cmake/"
 printf 'fixture header\n' >"$work/fixture/include/fixture.h"
 chmod 664 "$work/fixture/include/fixture.h"
 chmod 775 "$work/fixture/include"
 tar -czf "$work/fixture.tar.gz" -C "$work" fixture
 digest=$(cpkt_cached_archive_sha256 "$work/fixture.tar.gz")
-archive="$owner/.cache/deps/archives/sha256/$digest"
+shared="$work/xdg/cpkt/deps"
+archive="$shared/archives/sha256/$digest"
 mkdir -p "$archive"
 cp "$work/fixture.tar.gz" "$archive/fixture.tar.gz"
 printf 'sdk\tfixture\t1.2.3\tx86_64-linux-gnu\t%s\thttps://github.com/c89systems/fixture/fixture.tar.gz\n' \
   "$digest" >"$owner/scripts/dependency-pins.tsv"
 printf 'lua\tfixture\t1.2.3\tall\t%s\thttps://github.com/c89systems/fixture/fixture.tar.gz\n' \
   "$digest" >>"$owner/scripts/dependency-pins.tsv"
-deps() { CPKT_DEPENDENCY_CACHE="$owner/.cache/deps" bash "$owner/scripts/deps.sh" x86_64-linux-gnu "$@" >"$work/deps.log" 2>&1; }
+deps() {
+  env -u CPKT_DEPENDENCY_CACHE "XDG_CACHE_HOME=$work/xdg" \
+    bash "$owner/scripts/deps.sh" x86_64-linux-gnu "$@" >"$work/deps.log" 2>&1
+}
 (umask 077; deps)
+[[ ! -e "$owner/.cache/deps" ]]
+resolve() {
+  XDG_CACHE_HOME="$work/xdg" CPKT_DEPENDENCY_CACHE="$owner/.cache/env" \
+    cmake -DKNURL_RESOLVE_DEPENDENCY_CACHE=ON "$@" -P "$owner/cmake/DependencyCache.cmake"
+}
+[[ $(resolve) == "$owner/.cache/env" ]]
+[[ $(resolve "-DCPKT_DEPENDENCY_CACHE=$owner/build/explicit") == "$owner/build/explicit" ]]
+if resolve "-DCPKT_DEPENDENCY_CACHE=$work/borrowed" >"$work/cache.log" 2>&1; then
+  printf 'Dependency cache accepted a borrowed checkout path\n' >&2; exit 1
+fi
 sdk="$owner/.cache/sdk/x86_64-linux-gnu"
 cmp "$work/fixture/include/fixture.h" "$sdk/fixture/include/fixture.h"
 check_mode() {

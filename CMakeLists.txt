@@ -192,8 +192,8 @@ if(KNURL_BUILD_BINARY AND NOT KNURL_TARGET IN_LIST knurl_runner_targets)
   message(FATAL_ERROR "The knurl runner targets are ${knurl_runner_targets}")
 endif()
 if(KNURL_BUILD_LUA OR KNURL_BUILD_BINARY)
-  find_package(Lua 5.5.1...<5.6 CONFIG REQUIRED)
-  # Older provider version files only test the range's lower endpoint.
+  find_package(Lua 5.5.1 CONFIG REQUIRED)
+  # The loadable module is installed in Lua's 5.5 module directory.
   if(NOT Lua_VERSION VERSION_LESS 5.6)
     message(FATAL_ERROR "The loadable module and runner require the Lua 5.5 ABI")
   endif()

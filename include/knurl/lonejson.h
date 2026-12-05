@@ -13,24 +13,26 @@
 extern "C" {
 #endif
 
-/* Validate one NUL-terminated JSON value through LoneJSON. NULL is INVALID;
- * parser failures preserve the baseline INVALID/LONEJSON diagnostic. */
+/* Validate one NUL-terminated JSON value. NULL returns KNURL_INVALID.
+ * Parse errors return KNURL_INVALID with the LoneJSON code and source
+ * location in error. Success clears error. */
 KNURL_API knurl_status knurl_json_validate_cstr(const char *, knurl_error *);
 
-/* Schema metadata and optional runtime are borrowed through route destruction
- * or generator close. NULL runtime selects an independently owned runtime. */
+/* Build a schema view from a borrowed map with a nonzero record size.
+ * Retain the map and any supplied runtime for as long as the view is used.
+ * A NULL runtime lets the operation create and own its default runtime. */
 KNURL_API knurl_status knurl_json_schema_from_map(lonejson *runtime,
                                                   const lonejson_map *map,
                                                   lonejson_schema_view *out,
                                                   knurl_error *error);
-/* Completed BUFFERED/MATERIALIZED bodies only. Rewinds before and after,
- * including failure. The caller initializes and cleans up mapped storage. */
+/* Parse a completed BUFFERED or MATERIALIZED body into caller-initialized
+ * mapped storage. Rewind before and after parsing, including failure.
+ * The caller cleans up the record, including partially parsed fields. */
 KNURL_API knurl_status knurl_request_json_into(
     knurl_request *request, const lonejson_schema_view *schema, void *record,
     knurl_error *error);
-/* Validate a completed body through LoneJSON; rewind before and after,
- * including failure.
- */
+/* Validate a completed BUFFERED or MATERIALIZED body. Rewind before and after
+ * validation, including failure. NULL runtime selects a temporary runtime. */
 KNURL_API knurl_status knurl_request_json_validate(knurl_request *request,
                                                    lonejson *runtime,
                                                    knurl_error *error);
@@ -48,9 +50,8 @@ KNURL_API knurl_status knurl_json_parse_source(knurl_source *,
  * and after delivery, including failures, preserving fixed-capacity array
  * backing. Record reuse is selected per stream for both owned and supplied
  * runtimes without changing their clearing policy. Caller owns final cleanup.
- * The callback borrows that
- * same record at a zero-based index; copy values that must survive return.
- * No array/body is collected.
+ * The callback borrows the same record at a zero-based index. Copy values that
+ * must survive return. Parsing and delivery are incremental.
  * Non-OK callback results stop iteration. Sources are borrowed and read from
  * their current position; AGAIN fails with STATE (use a blocking reader on a
  * native thread for live input). Request bodies must be completed and are
@@ -65,13 +66,9 @@ KNURL_API knurl_status knurl_request_json_array_each(
     knurl_request *, const char *selector, const lonejson_schema_view *,
     void *item, knurl_json_array_item_fn, void *userdata, knurl_error *);
 
-/* Configuration for json source. Use the owning operation's initializer before
- * applying overrides.
- */
+/* JSON pull-source configuration. Initialize before setting the record view. */
 typedef struct knurl_json_source_config {
-    /* Mapped record/view; retain backing storage according to the codec's
-     * materialized/live contract.
-     */
+    /* Borrowed mapped record and schema. Keep both unchanged until close. */
     lonejson_record_view record;
     /* Exactly-once owner-loop record-owner release after successful
      * construction; failure takes nothing. Native work acknowledges before
@@ -83,12 +80,12 @@ typedef struct knurl_json_source_config {
      */
     void *userdata;
 } knurl_json_source_config;
-/* Initialize json source config with its documented defaults; call before
- * applying overrides.
- */
+/* Initialize the record and schema view sizes and ABI markers. Set the map
+ * and record before constructing the source. */
 KNURL_API void knurl_json_source_config_init(knurl_json_source_config *config);
-/* Actual pull generation. Success borrows unchanged record/schema storage
- * through exactly one release notification; failure takes nothing. */
+/* Generate JSON incrementally as the source is read. Success borrows the
+ * unchanged record and schema until close and calls the optional release
+ * callback once. Failure leaves ownership with the caller. */
 KNURL_API knurl_status knurl_source_json(const knurl_json_source_config *config,
                                          knurl_source **out,
                                          knurl_error *error);
@@ -196,8 +193,8 @@ typedef struct knurl_json_route_config {
     const char *path;
     /* Literal, parameter or regular-expression path matching. */
     knurl_route_path_kind path_kind;
-    /* Request body policy, or payload bytes in a response/result declaration.
-     */
+    /* Request body policy. The initializer selects materialization with
+     * inherited limits. */
     knurl_body_policy body;
     /* Borrowed input schema; an absent schema supplies no mapped input view.
      */
@@ -241,8 +238,8 @@ typedef struct knurl_json_typed_route_config {
     const char *path;
     /* Literal, parameter or regular-expression path matching. */
     knurl_route_path_kind path_kind;
-    /* Request body policy, or payload bytes in a response/result declaration.
-     */
+    /* Request body policy. The initializer selects materialization with
+     * inherited limits. */
     knurl_body_policy body;
     /* Borrowed input schema; an absent schema supplies no mapped input view.
      */
@@ -267,13 +264,11 @@ typedef struct knurl_json_typed_route_config {
     const knurl_record_provider *records;
 } knurl_json_typed_route_config;
 
-/* Initialize json route config with its documented defaults; call before
- * applying overrides.
- */
+/* Initialize materialized body handling and empty input and output schemas.
+ * Set the method, path and handler before registration. */
 KNURL_API void knurl_json_route_config_init(knurl_json_route_config *config);
-/* Initialize json typed route config with its documented defaults; call before
- * applying overrides.
- */
+/* Initialize materialized body handling and an empty input schema.
+ * Set the method, path and handler before registration. */
 KNURL_API void
 knurl_json_typed_route_config_init(knurl_json_typed_route_config *config);
 /* Copies declarations, borrows schemas/runtime/userdata. Ordinary route output

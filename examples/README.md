@@ -6,7 +6,8 @@ libraries, CMake/pkg-config metadata and a foreground HTTP server example.
 
 Supply compatible external SDKs for cpkt, LoneJSON and pslog. The build-input
 versions, target and archive hashes appear in `DEPENDENCIES`. `BACKEND` records
-Kore's revision and applied patch hashes.
+Kore's revision and applied patch hashes. See the [SDK guide](../docs/sdk.md)
+for the minimum dependency versions.
 
 CMake consumers use `find_package(knurl 0.4.0 CONFIG REQUIRED COMPONENTS shared)`
 and link `knurl::shared`; use `static` and `knurl::static` for archive linkage.
@@ -25,6 +26,6 @@ accepts `KNURL_VARIANT=static|shared` and `KNURL_DISCOVERY=cmake|pkgconfig`.
 On macOS its build runtime paths include the selected `KNURL_SDK_ROOT` provider
 directories, so the executable can load external shared libraries.
 
-The active product is the C library and SDK. The Lua binding and standalone
-server are archived pending Luthrum; see the installed
-[runtime direction guide](../docs/runtime-direction.md).
+The standalone `knurl` runner ships separately. Build the loadable Lua module
+from source for embedding in an application with Lua 5.5. See the
+[Lua application guide](../docs/lua-config.md).

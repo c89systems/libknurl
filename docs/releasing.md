@@ -14,9 +14,13 @@ See [Testing](testing.md) for profile scope. Historical [verification](verificat
 records retain their original scope, including now-archived products.
 
 Complete GNU Debug C and editor checks during preparation. Debug and Release
-are distinct inputs. Reproduce failures in their smallest meaningful scope,
-repair them and rerun the affected gate. After a tag/ref transition, reconfigure
-with the matching candidate version before reusing products.
+are distinct inputs. Review the release branch against the resolved default
+branch before squashing. Check the shipped guides and public header comments
+against the implementation. For comment updates, check hover and completion
+with the normal clangd configuration. Reproduce failures in their smallest
+meaningful scope, repair them and rerun the affected gate. After a tag or ref
+transition, reconfigure with the matching candidate version before reusing
+products.
 
 ## Version and release identity
 
@@ -71,8 +75,9 @@ to exercise the relocated macOS executable.
 
 `make source-package` stages tracked reconstruction inputs, the complete
 runner manual, `VERSION` and `RELEASE_MANIFEST`. `make source-smoke` builds
-and tests the runner from the extracted archive with its own dependency and
-build directories. The extracted SDK metadata and runner version must match
+and tests the runner from the extracted archive with its own extracted SDKs and
+build directories. It uses the configured dependency archive cache. The SDK
+metadata and runner version must match
 `VERSION`. Use `CANDIDATE_VERSION=X.Y.Z` for a rehearsal from an untagged
 checkout. The final release uses the signed commit's exact lightweight tag.
 The release gate collects the verified source archive and covers it in the

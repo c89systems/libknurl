@@ -32,12 +32,14 @@ ranges, for example `0.4.0...<0.6.0`. Advance the compatibility floor when
 a breaking C SDK release ends the current span. Shared-library ABI versions
 track binary compatibility independently.
 
-Release builds use external SDKs for cpkt 0.8.0, LoneJSON 0.52.0 and pslog 0.13.0.
+Release builds use external SDKs for cpkt 0.8.0, LoneJSON 0.53.0 and pslog 0.13.0.
 The selected SDK hashes and linked cpkt component versions appear in `DEPENDENCIES`.
 Core and installed consumer metadata request compatible baselines of cpkt
-0.8.0, zlib 1.3.2, LoneJSON 0.50.0 and pslog 0.13.0. The dependency
-packages determine which versions meet those baselines. LoneJSON 0.52.0 ships
-shared-library ABI 29, which shared consumers of this build need at runtime.
+0.8.0, LoneJSON 0.50.0 and pslog 0.13.0. The cpkt component baselines are
+curl 8.22.0, OpenSSL 3.6.5, libxml2 2.15.4, libssh2 1.11.1, nghttp2 1.70.0
+and zlib 1.3.2. Installed CMake and pkg-config dependencies request these
+minimums. Use provider libraries with the ABI required by the build at runtime.
+For LoneJSON 0.53.0 that is shared-library ABI 29.
 Provider libraries are not copied into this archive. Static consumers need their
 archive closure; shared consumers need the matching runtime libraries. The
 pkg-config metadata declares that closure so selected-target linking resolves it
@@ -55,8 +57,9 @@ packages. The SDK carries the [runner manual](knurl.md) as a Markdown file.
 `make sdk-verify TARGET=<target> CONFIG=<configuration>` reads the existing
 archive, checks its checksum/inventory, metadata, licenses, architecture, ABI
 identity, private-path/instrumentation exclusions and public export boundary.
-It relocates the extracted SDK, checks CMake baseline, range and exact
-selection, and builds the shipped example four ways with CMake/pkg-config and
+It relocates the extracted SDK, checks that installed dependency requirements
+use minimum versions, exercises libknurl's CMake version selection, and builds
+the shipped example four ways with CMake/pkg-config and
 static/shared linkage. GNU/musl x86_64 consumers execute
 `--check`; the other targets supply compile/link and target-format inspection.
 The example runs a real foreground HTTP server on 127.0.0.1:8080 without that
